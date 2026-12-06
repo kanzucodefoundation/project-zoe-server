@@ -110,12 +110,25 @@ export class TransactionsService {
     return this.repository.save(transaction);
   }
 
+  // Detects the PostgreSQL unique-violation error raised when a statement row
+  // with a reference number that already exists in this account is saved again.
+  // Specific to our partial index so other unique violations on the table are
+  // not silently swallowed.
+  private static isDuplicateExternalRef(error: unknown): boolean {
+    const e = error as any;
+    const code = e?.code ?? e?.driverError?.code;
+    const constraint = e?.constraint ?? e?.driverError?.constraint ?? '';
+    return (
+      code === '23505' && constraint === 'UQ_transaction_tenant_account_ref'
+    );
+  }
+
   async importFromFile(
     accountId: number,
     file: Express.Multer.File,
     options: ImportTransactionDto,
     user: any,
-  ): Promise<{ imported: number; errors: string[] }> {
+  ): Promise<{ imported: number; skipped: number; errors: string[] }> {
     const tenantId = this.tenantContext.requireTenant();
 
     const account = await this.accountRepository.findOne({
@@ -167,6 +180,7 @@ export class TransactionsService {
     );
 
     let imported = 0;
+    let skipped = 0;
     const errors: string[] = [];
 
     for (const row of rows) {
@@ -234,17 +248,21 @@ export class TransactionsService {
         await this.repository.save(transaction);
         imported++;
       } catch (error) {
-        errors.push(`Row ${rowNum}: ${error.message}`);
+        if (TransactionsService.isDuplicateExternalRef(error)) {
+          skipped++;
+        } else {
+          errors.push(`Row ${rowNum}: ${error.message}`);
+        }
       }
     }
 
     this.logger.business('log', 'Transaction import completed', {
       operation: 'importTransactions',
       userId: user?.id,
-      metadata: { accountId, imported, errorCount: errors.length },
+      metadata: { accountId, imported, skipped, errorCount: errors.length },
     });
 
-    return { imported, errors };
+    return { imported, skipped, errors };
   }
 
   /**
@@ -762,7 +780,7 @@ export class TransactionsService {
   async importParsed(
     dto: BulkImportTransactionDto,
     user: any,
-  ): Promise<{ imported: number; errors: string[] }> {
+  ): Promise<{ imported: number; skipped: number; errors: string[] }> {
     const tenantId = this.tenantContext.requireTenant();
 
     const account = await this.accountRepository.findOne({
@@ -780,6 +798,7 @@ export class TransactionsService {
     });
 
     let imported = 0;
+    let skipped = 0;
     const errors: string[] = [];
 
     for (const item of dto.transactions) {
@@ -827,7 +846,11 @@ export class TransactionsService {
         await this.repository.save(transaction);
         imported++;
       } catch (error) {
-        errors.push(`${label}: ${error.message}`);
+        if (TransactionsService.isDuplicateExternalRef(error)) {
+          skipped++;
+        } else {
+          errors.push(`${label}: ${error.message}`);
+        }
       }
     }
 
@@ -837,11 +860,12 @@ export class TransactionsService {
       metadata: {
         accountId: dto.accountId,
         imported,
+        skipped,
         errorCount: errors.length,
       },
     });
 
-    return { imported, errors };
+    return { imported, skipped, errors };
   }
 
   /**
