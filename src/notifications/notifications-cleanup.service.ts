@@ -4,7 +4,7 @@ import { InjectConnection } from '@nestjs/typeorm';
 import { Connection, LessThan, Repository } from 'typeorm';
 import Notification from './entities/notification.entity';
 
-const NOTIFICATION_RETENTION_DAYS = 30;
+const NOTIFICATION_RETENTION_DAYS = 90;
 
 // Kept out of NotificationsService: that service depends on the
 // request-scoped 'CONNECTION' provider, and @nestjs/schedule does not
@@ -25,6 +25,7 @@ export class NotificationsCleanupService {
     cutoff.setDate(cutoff.getDate() - NOTIFICATION_RETENTION_DAYS);
     const result = await this.notificationRepository.delete({
       createdAt: LessThan(cutoff),
+      isRead: true,
     });
     this.logger.log(
       `Deleted ${

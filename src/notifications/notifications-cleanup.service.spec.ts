@@ -54,10 +54,11 @@ describe('NotificationsCleanupService', () => {
       expect(mockNotificationRepo.delete).toHaveBeenCalledTimes(1);
       const callArg = mockNotificationRepo.delete.mock.calls[0][0];
       expect(callArg.createdAt.type).toBe('lessThan');
+      expect(callArg.isRead).toBe(true);
       expect(result).toEqual({ deleted: 7 });
     });
 
-    it('computes the cutoff as ~30 days before now', async () => {
+    it('computes the cutoff as ~90 days before now', async () => {
       mockNotificationRepo.delete.mockResolvedValue({ affected: 0 });
 
       const before = Date.now();
@@ -67,12 +68,12 @@ describe('NotificationsCleanupService', () => {
       const cutoff: Date =
         mockNotificationRepo.delete.mock.calls[0][0].createdAt.value;
 
-      const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+      const NINETY_DAYS_MS = 90 * 24 * 60 * 60 * 1000;
       expect(cutoff.getTime()).toBeGreaterThanOrEqual(
-        before - THIRTY_DAYS_MS - 1000,
+        before - NINETY_DAYS_MS - 1000,
       );
       expect(cutoff.getTime()).toBeLessThanOrEqual(
-        after - THIRTY_DAYS_MS + 1000,
+        after - NINETY_DAYS_MS + 1000,
       );
     });
 
@@ -82,7 +83,7 @@ describe('NotificationsCleanupService', () => {
       await service.deleteOldNotifications();
 
       const callArg = mockNotificationRepo.delete.mock.calls[0][0];
-      expect(Object.keys(callArg)).toEqual(['createdAt']);
+      expect(Object.keys(callArg)).toEqual(['createdAt', 'isRead']);
     });
 
     it('returns 0 deleted when affected is null', async () => {
@@ -102,7 +103,7 @@ describe('NotificationsCleanupService', () => {
       await service.deleteOldNotifications();
 
       expect(logSpy).toHaveBeenCalledWith(
-        expect.stringContaining('Deleted 5 notifications older than 30 days'),
+        expect.stringContaining('Deleted 5 notifications older than 90 days'),
       );
     });
   });
