@@ -1,10 +1,12 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, BadRequestException } from '@nestjs/common';
 import {
   IReconciliationPlugin,
   DistributionRule,
 } from '../interfaces/reconciliation-plugin.interface';
 import { TransactionCategory } from '../enums/transaction-category.enum';
 import ReconciliationMatch from '../entities/reconciliation-match.entity';
+import { TenantSettingsService } from '../../tenants/tenant-settings.service';
+import { TenantSettingKeys } from '../../tenants/constants/tenant-setting-keys';
 
 /**
  * Worship Harvest specific reconciliation plugin
@@ -15,6 +17,11 @@ import ReconciliationMatch from '../entities/reconciliation-match.entity';
  * - 30% to Operations
  * - 30% to Welfare
  * - 30% to Location
+ *
+ * The three central bucket group IDs are tenant settings, configured in the
+ * Finance Settings UI. If any are missing, tithe distribution throws a
+ * BadRequestException that surfaces in the preflight check before any batch
+ * can be executed.
  */
 @Injectable()
 export class WorshipHarvestReconciliationPlugin
@@ -23,11 +30,7 @@ export class WorshipHarvestReconciliationPlugin
   pluginId = 'worship-harvest';
   pluginName = 'Worship Harvest Distribution';
 
-  // These would typically be configured per-tenant or loaded from database
-  // For now, using placeholder IDs that should be configured during setup
-  private readonly MINISTRIES_GROUP_ID = 1; // Placeholder - configure in setup
-  private readonly OPERATIONS_GROUP_ID = 2; // Placeholder - configure in setup
-  private readonly WELFARE_GROUP_ID = 3; // Placeholder - configure in setup
+  constructor(private readonly settingsService: TenantSettingsService) {}
 
   async calculateDistributions(
     match: ReconciliationMatch,
@@ -50,7 +53,6 @@ export class WorshipHarvestReconciliationPlugin
         return this.calculateAriseBuildDistribution(locationGroupId);
 
       default:
-        // Default: 100% to the location
         return [
           {
             targetType: 'group',
@@ -62,25 +64,52 @@ export class WorshipHarvestReconciliationPlugin
     }
   }
 
-  private calculateTitheDistribution(
+  private async calculateTitheDistribution(
     locationGroupId: number,
-  ): DistributionRule[] {
+  ): Promise<DistributionRule[]> {
+    const [ministries, operations, welfare] = await Promise.all([
+      this.settingsService.getNumber(
+        TenantSettingKeys.FINANCE_TITHE_MINISTRIES_GROUP_ID,
+      ),
+      this.settingsService.getNumber(
+        TenantSettingKeys.FINANCE_TITHE_OPERATIONS_GROUP_ID,
+      ),
+      this.settingsService.getNumber(
+        TenantSettingKeys.FINANCE_TITHE_WELFARE_GROUP_ID,
+      ),
+    ]);
+
+    const missing = [
+      !ministries && 'Ministries',
+      !operations && 'Operations',
+      !welfare && 'Welfare',
+    ].filter(Boolean);
+
+    if (missing.length > 0) {
+      throw new BadRequestException(
+        'Tithe distribution cannot proceed: the following group allocations are not configured: ' +
+          `${missing.join(
+            ', ',
+          )}. Configure them in Finance Settings before running a distribution batch.`,
+      );
+    }
+
     return [
       {
         targetType: 'group',
-        targetId: this.MINISTRIES_GROUP_ID,
+        targetId: ministries,
         percentage: 10,
         description: 'Tithe - Ministries allocation (10%)',
       },
       {
         targetType: 'group',
-        targetId: this.OPERATIONS_GROUP_ID,
+        targetId: operations,
         percentage: 30,
         description: 'Tithe - Operations allocation (30%)',
       },
       {
         targetType: 'group',
-        targetId: this.WELFARE_GROUP_ID,
+        targetId: welfare,
         percentage: 30,
         description: 'Tithe - Welfare allocation (30%)',
       },
@@ -96,7 +125,6 @@ export class WorshipHarvestReconciliationPlugin
   private calculateOfferingDistribution(
     locationGroupId: number,
   ): DistributionRule[] {
-    // Offerings typically go 100% to the location
     return [
       {
         targetType: 'group',
@@ -110,7 +138,6 @@ export class WorshipHarvestReconciliationPlugin
   private calculateDonationDistribution(
     locationGroupId: number,
   ): DistributionRule[] {
-    // Donations typically go 100% to the designated cause/location
     return [
       {
         targetType: 'group',
@@ -124,8 +151,6 @@ export class WorshipHarvestReconciliationPlugin
   private calculateAriseBuildDistribution(
     locationGroupId: number,
   ): DistributionRule[] {
-    // Arise & Build contributions go to a central building fund
-    // Could be configured to a specific account/group
     return [
       {
         targetType: 'group',
