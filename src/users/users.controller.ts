@@ -22,18 +22,71 @@ import { UserListDto } from './dto/user.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { SentryInterceptor } from 'src/utils/sentry.interceptor';
 import { TenantContextInterceptor } from '../interceptors/tenant-context.interceptor';
+import { UserApiKeyService } from './user-api-key.service';
+import {
+  ApiKeyResponseDto,
+  IssueApiKeyDto,
+  IssueApiKeyResponseDto,
+} from './dto/api-key.dto';
 
 @UseInterceptors(SentryInterceptor, TenantContextInterceptor)
 @UseGuards(JwtAuthGuard)
 @ApiTags('Users')
 @Controller('api/users')
 export class UsersController {
-  constructor(private readonly service: UsersService) {}
+  constructor(
+    private readonly service: UsersService,
+    private readonly apiKeyService: UserApiKeyService,
+  ) {}
+
+  @Get('api-keys')
+  async listApiKeys(@Request() req: any): Promise<ApiKeyResponseDto[]> {
+    const keys = await this.apiKeyService.list(req.user.sub);
+    return keys.map(({ id, label, createdAt, lastUsedAt, revokedAt }) => ({
+      id,
+      label,
+      createdAt,
+      lastUsedAt,
+      revokedAt,
+    }));
+  }
+
+  @Post('api-keys')
+  async issueApiKey(
+    @Request() req: any,
+    @Body() body: IssueApiKeyDto,
+  ): Promise<IssueApiKeyResponseDto> {
+    const tenantId = req.tenantId as number;
+    const { key, id } = await this.apiKeyService.issue(
+      req.user.sub,
+      tenantId,
+      body.label,
+    );
+    const keys = await this.apiKeyService.list(req.user.sub);
+    const record = keys.find((k) => k.id === id);
+    return {
+      id: record!.id,
+      label: record!.label,
+      createdAt: record!.createdAt,
+      lastUsedAt: record!.lastUsedAt,
+      revokedAt: record!.revokedAt,
+      key,
+    };
+  }
+
+  @Delete('api-keys/:id')
+  async revokeApiKey(
+    @Param('id', ParseIntPipe) id: number,
+    @Request() req: any,
+  ): Promise<void> {
+    await this.apiKeyService.revoke(id, req.user.sub);
+  }
 
   @Get()
   async findAll(@Query() req: SearchDto): Promise<UserListDto[]> {
     return this.service.findAll(req);
   }
+
   @Get('by-location/:groupId')
   async findByLocationGroup(
     @Param('groupId', ParseIntPipe) groupId: number,
