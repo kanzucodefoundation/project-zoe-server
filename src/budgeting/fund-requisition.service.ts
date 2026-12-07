@@ -24,6 +24,7 @@ import {
   MakerCheckerAction,
   MakerCheckerEntityType,
 } from '../maker-checker/enums/maker-checker.enum';
+import { FundAccountabilityService } from './fund-accountability.service';
 
 @Injectable()
 export class FundRequisitionService {
@@ -36,6 +37,7 @@ export class FundRequisitionService {
     private readonly tenantContext: TenantContext,
     private readonly auditLog: AuditLogService,
     private readonly makerChecker: MakerCheckerService,
+    private readonly accountabilityService: FundAccountabilityService,
   ) {
     this.requisitionRepo = connection.getRepository(FundRequisition);
     this.lineItemRepo = connection.getRepository(RequisitionLineItem);
@@ -424,14 +426,11 @@ export class FundRequisitionService {
     return `${fiscalYear}-${seq}`;
   }
 
-  // Returns the closing balance from the most recent closed FundAccountability
-  // for this location. Once FundAccountability is built in a future conversation,
-  // wire the query here. Until then, defaults to 0.
   private async getPreviousSurplus(
-    _tenantId: number,
-    _groupId: number,
+    tenantId: number,
+    groupId: number,
   ): Promise<number> {
-    return 0;
+    return this.accountabilityService.getPreviousSurplus(tenantId, groupId);
   }
 
   private async replaceLineItems(

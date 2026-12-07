@@ -6,16 +6,23 @@ import { MakerCheckerModule } from '../maker-checker/maker-checker.module';
 import { WorshipHarvestBudgetPlugin } from '../finance/plugins/worship-harvest-budget.plugin';
 import { FundRequisitionService } from './fund-requisition.service';
 import { FundRequisitionController } from './fund-requisition.controller';
+import { FundAccountabilityService } from './fund-accountability.service';
+import { FundAccountabilityController } from './fund-accountability.controller';
 
 @Module({
   imports: [AuditModule, MakerCheckerModule],
-  controllers: [BudgetController, FundRequisitionController],
+  controllers: [
+    BudgetController,
+    FundRequisitionController,
+    FundAccountabilityController,
+  ],
   providers: [
     BudgetService,
     WorshipHarvestBudgetPlugin,
     FundRequisitionService,
+    FundAccountabilityService,
   ],
-  exports: [BudgetService, FundRequisitionService],
+  exports: [BudgetService, FundRequisitionService, FundAccountabilityService],
 })
 export class BudgetModule {
   constructor(
