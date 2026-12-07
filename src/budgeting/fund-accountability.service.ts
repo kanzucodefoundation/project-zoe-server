@@ -6,7 +6,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { Connection, Repository } from 'typeorm';
+import { Connection, QueryFailedError, Repository } from 'typeorm';
 import { FundAccountability } from './entities/fund-accountability.entity';
 import { AccountabilityLineItem } from './entities/accountability-line-item.entity';
 import { FundRequisition } from './entities/fund-requisition.entity';
@@ -89,7 +89,17 @@ export class FundAccountabilityService {
     accountability.closingBalance = 0;
     accountability.status = AccountabilityStatus.DRAFT;
 
-    const saved = await this.accountabilityRepo.save(accountability);
+    let saved: FundAccountability;
+    try {
+      saved = await this.accountabilityRepo.save(accountability);
+    } catch (err) {
+      if (err instanceof QueryFailedError && (err as any).code === '23505') {
+        throw new ConflictException(
+          `An accountability already exists for requisition #${dto.requisitionId}.`,
+        );
+      }
+      throw err;
+    }
 
     // Pre-populate line items from the requisition's lines
     if (requisition.lineItems?.length) {

@@ -63,6 +63,19 @@ export class FundRequisitionService {
       );
     }
 
+    const outstanding = await this.requisitionRepo.findOne({
+      where: {
+        tenant: { id: tenantId },
+        groupId: budget.groupId,
+        status: RequisitionStatus.DISBURSED,
+      },
+    });
+    if (outstanding) {
+      throw new BadRequestException(
+        `Requisition ${outstanding.requisitionNumber} has been disbursed but not yet accounted for. Submit an accountability report before creating a new requisition.`,
+      );
+    }
+
     const surplusFromPrevious = await this.getPreviousSurplus(
       tenantId,
       budget.groupId,
