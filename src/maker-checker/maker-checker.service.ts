@@ -67,6 +67,9 @@ export class MakerCheckerService {
    *  - APPROVED requires a prior REVIEWED entry (level 2).
    *  - DISBURSED requires a prior APPROVED entry (level 3).
    *  - REJECTED / RETURNED_FOR_REVISION are always permitted (checker judgement).
+   *  - A REJECTED or RETURNED_FOR_REVISION entry resets the cycle: only log
+   *    entries recorded AFTER the most recent blocking action count toward
+   *    satisfying prior-level requirements.
    */
   async canAdvance(
     tenantId: number,
@@ -82,7 +85,18 @@ export class MakerCheckerService {
     }
 
     const history = await this.getHistory(tenantId, entityType, entityId);
-    const actions = new Set(history.map((h) => h.action));
+
+    const blockingActions = [
+      MakerCheckerAction.REJECTED,
+      MakerCheckerAction.RETURNED_FOR_REVISION,
+    ];
+    const lastBlockIndex = history.reduce(
+      (acc, h, i) => (blockingActions.includes(h.action) ? i : acc),
+      -1,
+    );
+    const effectiveHistory =
+      lastBlockIndex >= 0 ? history.slice(lastBlockIndex + 1) : history;
+    const actions = new Set(effectiveHistory.map((h) => h.action));
 
     if (toAction === MakerCheckerAction.REVIEWED) {
       if (!actions.has(MakerCheckerAction.SUBMITTED)) {
