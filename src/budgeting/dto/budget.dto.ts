@@ -1,0 +1,134 @@
+import {
+  IsEnum,
+  IsInt,
+  IsNotEmpty,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Max,
+  Min,
+  ValidateNested,
+} from 'class-validator';
+import { Type } from 'class-transformer';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { BudgetLineItemUnitType } from '../enums/budget.enum';
+
+export class CreateBudgetLineItemDto {
+  @ApiProperty()
+  @IsString()
+  @IsNotEmpty()
+  accountCode: string;
+
+  @ApiProperty()
+  @IsString()
+  @IsNotEmpty()
+  description: string;
+
+  @ApiProperty({ enum: BudgetLineItemUnitType })
+  @IsEnum(BudgetLineItemUnitType)
+  unitType: BudgetLineItemUnitType;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber()
+  quantity?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber()
+  unitCost?: number;
+
+  @ApiProperty()
+  @IsNumber()
+  budgetedAmount: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  assumptions?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(12)
+  expectedMonth?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  sortOrder?: number;
+}
+
+export class UpdateBudgetLineItemDto extends CreateBudgetLineItemDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  id?: number;
+}
+
+export class CreateBudgetDto {
+  @ApiProperty()
+  @IsInt()
+  groupId: number;
+
+  @ApiProperty()
+  @IsInt()
+  fiscalYear: number;
+
+  @ApiProperty()
+  @IsInt()
+  @Min(1)
+  @Max(12)
+  fiscalYearStartMonth: number;
+
+  @ApiProperty()
+  @IsString()
+  @IsNotEmpty()
+  currency: string;
+
+  @ApiPropertyOptional({ type: [CreateBudgetLineItemDto] })
+  @IsOptional()
+  @ValidateNested({ each: true })
+  @Type(() => CreateBudgetLineItemDto)
+  lineItems?: CreateBudgetLineItemDto[];
+}
+
+export class UpdateBudgetDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  currency?: string;
+
+  @ApiPropertyOptional({ type: [UpdateBudgetLineItemDto] })
+  @IsOptional()
+  @ValidateNested({ each: true })
+  @Type(() => UpdateBudgetLineItemDto)
+  lineItems?: UpdateBudgetLineItemDto[];
+}
+
+export class BudgetActionDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  notes?: string;
+}
+
+export class SearchBudgetDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  @Type(() => Number)
+  groupId?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  @Type(() => Number)
+  fiscalYear?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  status?: string;
+}

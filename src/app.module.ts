@@ -34,6 +34,7 @@ import { McpModule } from './mcp/mcp.module';
 import { AuditModule } from './audit/audit.module';
 import { MakerCheckerModule } from './maker-checker/maker-checker.module';
 import { ChartOfAccountsModule } from './chart-of-accounts/chart-of-accounts.module';
+import { BudgetModule } from './budgeting/budget.module';
 
 @Global()
 @Module({
@@ -78,6 +79,7 @@ import { ChartOfAccountsModule } from './chart-of-accounts/chart-of-accounts.mod
     AuditModule,
     MakerCheckerModule,
     ChartOfAccountsModule,
+    BudgetModule,
   ],
   exports: [AppService],
   controllers: [AuthController],
