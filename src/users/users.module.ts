@@ -15,6 +15,7 @@ import { JwtHelperService } from 'src/auth/jwt-helpers.service';
 import { TenantsModule } from 'src/tenants/tenants.module';
 import { GroupsModule } from 'src/groups/groups.module';
 import { TenantContextInterceptor } from 'src/interceptors/tenant-context.interceptor';
+import { UserApiKeyService } from './user-api-key.service';
 
 @Global()
 @Module({
@@ -29,13 +30,14 @@ import { TenantContextInterceptor } from 'src/interceptors/tenant-context.interc
   ],
   providers: [
     UsersService,
+    UserApiKeyService,
     AppService,
     JwtStrategy,
     RolesService,
     JwtHelperService,
     TenantContextInterceptor,
   ],
-  exports: [UsersService],
+  exports: [UsersService, UserApiKeyService],
   controllers: [UsersController, RolesController],
 })
 export class UsersModule {}
