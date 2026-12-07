@@ -8,7 +8,7 @@ import {
 import { Connection, Repository } from 'typeorm';
 import { Budget } from './entities/budget.entity';
 import { BudgetLineItem } from './entities/budget-line-item.entity';
-import { BudgetStatus } from './enums/budget.enum';
+import { BudgetLineItemUnitType, BudgetStatus } from './enums/budget.enum';
 import {
   CreateBudgetDto,
   SearchBudgetDto,
@@ -368,6 +368,25 @@ export class BudgetService {
       sortOrder?: number;
     }>,
   ): Promise<void> {
+    for (const item of items) {
+      if (
+        item.unitType === BudgetLineItemUnitType.ONE_OFF &&
+        item.expectedMonth == null
+      ) {
+        throw new BadRequestException(
+          `Line item "${item.description}" is ONE_OFF but has no expectedMonth.`,
+        );
+      }
+      if (
+        item.unitType !== BudgetLineItemUnitType.ONE_OFF &&
+        item.expectedMonth != null
+      ) {
+        throw new BadRequestException(
+          `Line item "${item.description}" is ${item.unitType} but has an expectedMonth. Only ONE_OFF items may have an expectedMonth.`,
+        );
+      }
+    }
+
     await this.lineItemRepo.delete({ budget: { id: budgetId } });
 
     const entities = items.map((item, idx) => {
