@@ -44,6 +44,7 @@
     "seed:whm:production": "ts-node --transpile-only -r tsconfig-paths/register src/commands/seed-whm-production.ts",
     "seed:whm:reports": "ts-node --transpile-only -r tsconfig-paths/register src/commands/seed-whm-reports.ts",
     "seed:whm:groups": "ts-node --transpile-only -r tsconfig-paths/register src/commands/seed-whm-groups.ts",
+    "seed:whm:coa": "ts-node --transpile-only -r tsconfig-paths/register src/commands/seed-whm-coa.ts",
     "import:whm:pga": "ts-node --transpile-only -r tsconfig-paths/register src/commands/import-whm-pga.ts",
     "import:whm:mca": "ts-node --transpile-only -r tsconfig-paths/register src/commands/import-whm-mca.ts",
     "import:champions:pga": "ts-node --transpile-only -r tsconfig-paths/register src/commands/import-champions-pga.ts",

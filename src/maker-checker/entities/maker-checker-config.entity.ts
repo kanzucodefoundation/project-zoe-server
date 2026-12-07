@@ -21,7 +21,11 @@ export class MakerCheckerConfig {
   @Column()
   groupId: number;
 
-  @Column({ type: 'enum', enum: MakerCheckerEntityType })
+  @Column({
+    type: 'enum',
+    enum: MakerCheckerEntityType,
+    enumName: 'maker_checker_entity_type_enum',
+  })
   entityType: MakerCheckerEntityType;
 
   @Column()

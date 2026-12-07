@@ -21,7 +21,11 @@ export class MakerCheckerLog {
   @ManyToOne(() => Tenant, { nullable: false })
   tenant: Tenant;
 
-  @Column({ type: 'enum', enum: MakerCheckerEntityType })
+  @Column({
+    type: 'enum',
+    enum: MakerCheckerEntityType,
+    enumName: 'maker_checker_entity_type_enum',
+  })
   entityType: MakerCheckerEntityType;
 
   @Column()
