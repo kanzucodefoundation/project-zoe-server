@@ -31,6 +31,9 @@ import { AppLogger } from './utils/app-logger.service';
 import { PerformanceMonitoringInterceptor } from './interceptors/performance-monitoring.interceptor';
 import { NotificationsModule } from './notifications/notifications.module';
 import { McpModule } from './mcp/mcp.module';
+import { AuditModule } from './audit/audit.module';
+import { MakerCheckerModule } from './maker-checker/maker-checker.module';
+import { ChartOfAccountsModule } from './chart-of-accounts/chart-of-accounts.module';
 
 @Global()
 @Module({
@@ -72,6 +75,9 @@ import { McpModule } from './mcp/mcp.module';
     AttendanceModule,
     NotificationsModule,
     McpModule,
+    AuditModule,
+    MakerCheckerModule,
+    ChartOfAccountsModule,
   ],
   exports: [AppService],
   controllers: [AuthController],
