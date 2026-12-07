@@ -41,11 +41,7 @@ export class UpdateRequisitionLineItemDto extends CreateRequisitionLineItemDto {
 export class CreateRequisitionDto {
   @ApiProperty()
   @IsInt()
-  groupId: number;
-
-  @ApiProperty()
-  @IsInt()
-  fiscalYear: number;
+  budgetId: number;
 
   @ApiProperty()
   @IsDateString()

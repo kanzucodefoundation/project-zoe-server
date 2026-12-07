@@ -9,6 +9,7 @@ import {
 import { Tenant } from '../../tenants/entities/tenant.entity';
 import { RequisitionStatus } from '../enums/requisition.enum';
 import { RequisitionLineItem } from './requisition-line-item.entity';
+import { Budget } from './budget.entity';
 
 @Entity()
 @Index(['tenant', 'groupId', 'fiscalYear', 'requisitionNumber'], {
@@ -20,6 +21,12 @@ export class FundRequisition {
 
   @ManyToOne(() => Tenant, { nullable: false })
   tenant: Tenant;
+
+  @ManyToOne(() => Budget, { nullable: true })
+  budget: Budget;
+
+  @Column({ nullable: true })
+  budgetId: number;
 
   @Column()
   groupId: number;

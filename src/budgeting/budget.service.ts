@@ -254,6 +254,20 @@ export class BudgetService {
       MakerCheckerAction.APPROVED,
     );
 
+    const conflicting = await this.budgetRepo.findOne({
+      where: {
+        tenant: { id: tenantId },
+        groupId: budget.groupId,
+        fiscalYear: budget.fiscalYear,
+        status: BudgetStatus.APPROVED,
+      },
+    });
+    if (conflicting) {
+      throw new BadRequestException(
+        `An approved budget already exists for this location and fiscal year (Budget #${conflicting.id}). Close it before approving a new one.`,
+      );
+    }
+
     await this.makerChecker.recordAction({
       tenantId,
       entityType: MakerCheckerEntityType.BUDGET,
@@ -311,24 +325,11 @@ export class BudgetService {
     return this.budgetRepo.save(budget);
   }
 
-  async activate(id: number, user: any): Promise<Budget> {
-    const budget = await this.findOne(id);
-
-    if (budget.status !== BudgetStatus.APPROVED) {
-      throw new BadRequestException('Only APPROVED budgets can be activated.');
-    }
-
-    budget.status = BudgetStatus.ACTIVE;
-    return this.budgetRepo.save(budget);
-  }
-
   async close(id: number, user: any): Promise<Budget> {
     const budget = await this.findOne(id);
 
-    if (![BudgetStatus.APPROVED, BudgetStatus.ACTIVE].includes(budget.status)) {
-      throw new BadRequestException(
-        'Only APPROVED or ACTIVE budgets can be closed.',
-      );
+    if (budget.status !== BudgetStatus.APPROVED) {
+      throw new BadRequestException('Only APPROVED budgets can be closed.');
     }
 
     budget.status = BudgetStatus.CLOSED;

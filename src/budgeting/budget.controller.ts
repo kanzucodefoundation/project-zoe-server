@@ -102,11 +102,6 @@ export class BudgetController {
     return this.service.returnForRevision(id, req.user, dto.notes);
   }
 
-  @Post(':id/activate')
-  activate(@Param('id', ParseIntPipe) id: number, @Request() req: any) {
-    return this.service.activate(id, req.user);
-  }
-
   @Post(':id/close')
   close(@Param('id', ParseIntPipe) id: number, @Request() req: any) {
     return this.service.close(id, req.user);

@@ -25,11 +25,14 @@ import {
   MakerCheckerEntityType,
 } from '../maker-checker/enums/maker-checker.enum';
 import { FundAccountabilityService } from './fund-accountability.service';
+import { Budget } from './entities/budget.entity';
+import { BudgetStatus } from './enums/budget.enum';
 
 @Injectable()
 export class FundRequisitionService {
   private readonly requisitionRepo: Repository<FundRequisition>;
   private readonly lineItemRepo: Repository<RequisitionLineItem>;
+  private readonly budgetRepo: Repository<Budget>;
   private readonly logger = new Logger(FundRequisitionService.name);
 
   constructor(
@@ -41,25 +44,40 @@ export class FundRequisitionService {
   ) {
     this.requisitionRepo = connection.getRepository(FundRequisition);
     this.lineItemRepo = connection.getRepository(RequisitionLineItem);
+    this.budgetRepo = connection.getRepository(Budget);
   }
 
   async create(dto: CreateRequisitionDto, user: any): Promise<FundRequisition> {
     const tenantId = this.tenantContext.requireTenant();
 
+    const budget = await this.budgetRepo.findOne({
+      where: {
+        id: dto.budgetId,
+        tenant: { id: tenantId },
+        status: BudgetStatus.APPROVED,
+      },
+    });
+    if (!budget) {
+      throw new BadRequestException(
+        'The selected budget does not exist or is not approved.',
+      );
+    }
+
     const surplusFromPrevious = await this.getPreviousSurplus(
       tenantId,
-      dto.groupId,
+      budget.groupId,
     );
     const requisitionNumber = await this.generateRequisitionNumber(
       tenantId,
-      dto.groupId,
-      dto.fiscalYear,
+      budget.groupId,
+      budget.fiscalYear,
     );
 
     const req = new FundRequisition();
     req.tenant = { id: tenantId } as Tenant;
-    req.groupId = dto.groupId;
-    req.fiscalYear = dto.fiscalYear;
+    req.budget = { id: dto.budgetId } as Budget;
+    req.groupId = budget.groupId;
+    req.fiscalYear = budget.fiscalYear;
     req.requisitionNumber = requisitionNumber;
     req.requisitionDate = dto.requisitionDate;
     req.periodStart = dto.periodStart ?? null;
