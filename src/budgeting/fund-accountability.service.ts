@@ -1,0 +1,577 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
+import { Connection, QueryFailedError, Repository } from 'typeorm';
+import { FundAccountability } from './entities/fund-accountability.entity';
+import { AccountabilityLineItem } from './entities/accountability-line-item.entity';
+import { FundRequisition } from './entities/fund-requisition.entity';
+import { RequisitionLineItem } from './entities/requisition-line-item.entity';
+import { AccountabilityStatus } from './enums/accountability.enum';
+import { RequisitionStatus } from './enums/requisition.enum';
+import {
+  AddUnplannedLineItemDto,
+  CreateAccountabilityDto,
+  SearchAccountabilityDto,
+  UpdateAccountabilityDto,
+} from './dto/accountability.dto';
+import { TenantContext } from '../shared/tenant/tenant-context';
+import { Tenant } from '../tenants/entities/tenant.entity';
+import { AuditLogService } from '../audit/audit.service';
+import { AuditAction } from '../audit/entities/audit-log.entity';
+import { MakerCheckerService } from '../maker-checker/maker-checker.service';
+import {
+  MakerCheckerAction,
+  MakerCheckerEntityType,
+} from '../maker-checker/enums/maker-checker.enum';
+
+@Injectable()
+export class FundAccountabilityService {
+  private readonly accountabilityRepo: Repository<FundAccountability>;
+  private readonly lineItemRepo: Repository<AccountabilityLineItem>;
+  private readonly requisitionRepo: Repository<FundRequisition>;
+  private readonly reqLineItemRepo: Repository<RequisitionLineItem>;
+  private readonly logger = new Logger(FundAccountabilityService.name);
+
+  constructor(
+    @Inject('CONNECTION') connection: Connection,
+    private readonly tenantContext: TenantContext,
+    private readonly auditLog: AuditLogService,
+    private readonly makerChecker: MakerCheckerService,
+  ) {
+    this.accountabilityRepo = connection.getRepository(FundAccountability);
+    this.lineItemRepo = connection.getRepository(AccountabilityLineItem);
+    this.requisitionRepo = connection.getRepository(FundRequisition);
+    this.reqLineItemRepo = connection.getRepository(RequisitionLineItem);
+  }
+
+  async create(
+    dto: CreateAccountabilityDto,
+    user: any,
+  ): Promise<FundAccountability> {
+    const tenantId = this.tenantContext.requireTenant();
+
+    const requisition = await this.requisitionRepo.findOne({
+      where: { id: dto.requisitionId, tenant: { id: tenantId } },
+      relations: ['lineItems'],
+      order: { lineItems: { sortOrder: 'ASC' } },
+    });
+    if (!requisition) {
+      throw new NotFoundException(
+        `Requisition #${dto.requisitionId} not found`,
+      );
+    }
+    if (requisition.status !== RequisitionStatus.DISBURSED) {
+      throw new BadRequestException(
+        'Accountability can only be created against a DISBURSED requisition.',
+      );
+    }
+
+    const existing = await this.accountabilityRepo.findOne({
+      where: { tenant: { id: tenantId }, requisitionId: dto.requisitionId },
+    });
+    if (existing) {
+      throw new ConflictException(
+        `An accountability already exists for requisition #${dto.requisitionId}.`,
+      );
+    }
+
+    const accountability = new FundAccountability();
+    accountability.tenant = { id: tenantId } as Tenant;
+    accountability.requisitionId = dto.requisitionId;
+    accountability.groupId = requisition.groupId;
+    accountability.amountReceived = Number(requisition.amountDue);
+    accountability.additionalFundsReceived = 0;
+    accountability.closingBalance = 0;
+    accountability.status = AccountabilityStatus.DRAFT;
+
+    let saved: FundAccountability;
+    try {
+      saved = await this.accountabilityRepo.save(accountability);
+    } catch (err) {
+      if (err instanceof QueryFailedError && (err as any).code === '23505') {
+        throw new ConflictException(
+          `An accountability already exists for requisition #${dto.requisitionId}.`,
+        );
+      }
+      throw err;
+    }
+
+    // Pre-populate line items from the requisition's lines
+    if (requisition.lineItems?.length) {
+      const lineItems = requisition.lineItems.map((reqLine, idx) => {
+        const li = new AccountabilityLineItem();
+        li.accountability = { id: saved.id } as FundAccountability;
+        li.requisitionLineItemId = reqLine.id;
+        li.accountCode = reqLine.accountCode;
+        li.description = reqLine.description;
+        li.amountBudgeted = Number(
+          reqLine.approvedAmount ?? reqLine.requestedAmount,
+        );
+        li.amountExpended = 0;
+        li.variance = li.amountBudgeted;
+        li.sortOrder = idx;
+        return li;
+      });
+      await this.lineItemRepo.save(lineItems);
+    }
+
+    await this.auditLog.record({
+      tenantId,
+      entityType: 'FundAccountability',
+      entityId: saved.id,
+      action: AuditAction.CREATED,
+      newValue: {
+        requisitionId: dto.requisitionId,
+        groupId: requisition.groupId,
+        amountReceived: saved.amountReceived,
+      },
+      performedById: user?.id,
+      performedByName: user?.name ?? user?.username ?? 'system',
+    });
+
+    return this.findOne(saved.id);
+  }
+
+  async findAll(dto: SearchAccountabilityDto): Promise<FundAccountability[]> {
+    const tenantId = this.tenantContext.requireTenant();
+    const where: any = { tenant: { id: tenantId } };
+    if (dto.groupId) where.groupId = dto.groupId;
+    if (dto.status) where.status = dto.status;
+    if (dto.requisitionId) where.requisitionId = dto.requisitionId;
+    return this.accountabilityRepo.find({
+      where,
+      order: { id: 'DESC' },
+    });
+  }
+
+  async findOne(id: number): Promise<FundAccountability> {
+    const tenantId = this.tenantContext.requireTenant();
+    const acc = await this.accountabilityRepo.findOne({
+      where: { id, tenant: { id: tenantId } },
+      relations: ['lineItems', 'requisition'],
+      order: { lineItems: { sortOrder: 'ASC' } },
+    });
+    if (!acc) throw new NotFoundException(`Accountability #${id} not found`);
+    return acc;
+  }
+
+  async update(
+    id: number,
+    dto: UpdateAccountabilityDto,
+    user: any,
+  ): Promise<FundAccountability> {
+    const tenantId = this.tenantContext.requireTenant();
+    const acc = await this.findOne(id);
+
+    if (acc.status !== AccountabilityStatus.DRAFT) {
+      throw new BadRequestException(
+        'Only DRAFT accountabilities can be edited. Return for revision first.',
+      );
+    }
+
+    const changes: Array<{ field: string; from: any; to: any }> = [];
+
+    if (
+      dto.amountReceived !== undefined &&
+      Number(dto.amountReceived) !== Number(acc.amountReceived)
+    ) {
+      changes.push({
+        field: 'amountReceived',
+        from: acc.amountReceived,
+        to: dto.amountReceived,
+      });
+      acc.amountReceived = dto.amountReceived;
+    }
+    if (
+      dto.additionalFundsReceived !== undefined &&
+      Number(dto.additionalFundsReceived) !==
+        Number(acc.additionalFundsReceived)
+    ) {
+      changes.push({
+        field: 'additionalFundsReceived',
+        from: acc.additionalFundsReceived,
+        to: dto.additionalFundsReceived,
+      });
+      acc.additionalFundsReceived = dto.additionalFundsReceived;
+    }
+
+    await this.accountabilityRepo.save(acc);
+
+    if (dto.lineItems?.length) {
+      for (const update of dto.lineItems) {
+        const li = await this.lineItemRepo.findOne({
+          where: { id: update.id, accountability: { id } },
+        });
+        if (!li) continue;
+        li.amountExpended = update.amountExpended;
+        li.variance = Number(li.amountBudgeted) - Number(update.amountExpended);
+        await this.lineItemRepo.save(li);
+      }
+    }
+
+    for (const change of changes) {
+      await this.auditLog.record({
+        tenantId,
+        entityType: 'FundAccountability',
+        entityId: id,
+        action: AuditAction.UPDATED,
+        field: change.field,
+        previousValue: change.from,
+        newValue: change.to,
+        performedById: user?.id,
+        performedByName: user?.name ?? user?.username ?? 'system',
+      });
+    }
+
+    return this.findOne(id);
+  }
+
+  async remove(id: number, user: any): Promise<void> {
+    const tenantId = this.tenantContext.requireTenant();
+    const acc = await this.findOne(id);
+
+    if (acc.status !== AccountabilityStatus.DRAFT) {
+      throw new BadRequestException(
+        'Only DRAFT accountabilities can be deleted.',
+      );
+    }
+
+    await this.accountabilityRepo.remove(acc);
+
+    await this.auditLog.record({
+      tenantId,
+      entityType: 'FundAccountability',
+      entityId: id,
+      action: AuditAction.DELETED,
+      previousValue: { requisitionId: acc.requisitionId, groupId: acc.groupId },
+      performedById: user?.id,
+      performedByName: user?.name ?? user?.username ?? 'system',
+    });
+  }
+
+  async addUnplannedLineItem(
+    id: number,
+    dto: AddUnplannedLineItemDto,
+    user: any,
+  ): Promise<AccountabilityLineItem> {
+    const acc = await this.findOne(id);
+
+    if (acc.status !== AccountabilityStatus.DRAFT) {
+      throw new BadRequestException(
+        'Line items can only be added to DRAFT accountabilities.',
+      );
+    }
+
+    const maxSort = acc.lineItems?.length
+      ? Math.max(...acc.lineItems.map((li) => li.sortOrder))
+      : -1;
+
+    const li = new AccountabilityLineItem();
+    li.accountability = { id } as FundAccountability;
+    li.requisitionLineItemId = null;
+    li.accountCode = dto.accountCode.toUpperCase();
+    li.description = dto.description;
+    li.amountBudgeted = 0;
+    li.amountExpended = dto.amountExpended;
+    li.variance = 0 - dto.amountExpended;
+    li.sortOrder = dto.sortOrder ?? maxSort + 1;
+
+    return this.lineItemRepo.save(li);
+  }
+
+  async removeUnplannedLineItem(
+    accountabilityId: number,
+    lineItemId: number,
+    user: any,
+  ): Promise<void> {
+    const acc = await this.findOne(accountabilityId);
+
+    if (acc.status !== AccountabilityStatus.DRAFT) {
+      throw new BadRequestException(
+        'Line items can only be removed from DRAFT accountabilities.',
+      );
+    }
+
+    const li = await this.lineItemRepo.findOne({
+      where: { id: lineItemId, accountability: { id: accountabilityId } },
+    });
+    if (!li) {
+      throw new NotFoundException(`Line item #${lineItemId} not found`);
+    }
+    if (li.requisitionLineItemId !== null) {
+      throw new BadRequestException(
+        'Only unplanned line items (not from the original requisition) can be deleted.',
+      );
+    }
+
+    await this.lineItemRepo.remove(li);
+  }
+
+  async computeClosingBalance(id: number): Promise<{
+    amountReceived: number;
+    additionalFundsReceived: number;
+    totalReceived: number;
+    totalExpended: number;
+    closingBalance: number;
+  }> {
+    const acc = await this.findOne(id);
+    const lineItems = await this.lineItemRepo.find({
+      where: { accountability: { id } },
+    });
+
+    const totalReceived =
+      Number(acc.amountReceived) + Number(acc.additionalFundsReceived);
+    const totalExpended = lineItems.reduce(
+      (sum, li) => sum + Number(li.amountExpended),
+      0,
+    );
+    const closingBalance = totalReceived - totalExpended;
+
+    return {
+      amountReceived: Number(acc.amountReceived),
+      additionalFundsReceived: Number(acc.additionalFundsReceived),
+      totalReceived,
+      totalExpended,
+      closingBalance,
+    };
+  }
+
+  async submitForApproval(
+    id: number,
+    user: any,
+    notes?: string,
+  ): Promise<FundAccountability> {
+    const tenantId = this.tenantContext.requireTenant();
+    const acc = await this.findOne(id);
+
+    if (acc.status !== AccountabilityStatus.DRAFT) {
+      throw new BadRequestException(
+        'Only DRAFT accountabilities can be submitted.',
+      );
+    }
+    if (!acc.lineItems?.length) {
+      throw new BadRequestException(
+        'Cannot submit an accountability with no line items.',
+      );
+    }
+
+    await this.makerChecker.recordAction({
+      tenantId,
+      entityType: MakerCheckerEntityType.ACCOUNTABILITY,
+      entityId: id,
+      action: MakerCheckerAction.SUBMITTED,
+      level: 1,
+      performedById: user.id,
+      performedByName: user.name ?? user.username,
+      notes,
+    });
+
+    acc.status = AccountabilityStatus.SUBMITTED;
+    return this.accountabilityRepo.save(acc);
+  }
+
+  async review(
+    id: number,
+    user: any,
+    notes?: string,
+  ): Promise<FundAccountability> {
+    const tenantId = this.tenantContext.requireTenant();
+    const acc = await this.findOne(id);
+
+    if (acc.status !== AccountabilityStatus.SUBMITTED) {
+      throw new BadRequestException(
+        'Only SUBMITTED accountabilities can be reviewed.',
+      );
+    }
+
+    await this.makerChecker.assertCanAdvance(
+      tenantId,
+      MakerCheckerEntityType.ACCOUNTABILITY,
+      id,
+      MakerCheckerAction.REVIEWED,
+    );
+
+    await this.makerChecker.recordAction({
+      tenantId,
+      entityType: MakerCheckerEntityType.ACCOUNTABILITY,
+      entityId: id,
+      action: MakerCheckerAction.REVIEWED,
+      level: 2,
+      performedById: user.id,
+      performedByName: user.name ?? user.username,
+      notes,
+    });
+
+    return acc;
+  }
+
+  async approve(
+    id: number,
+    user: any,
+    notes?: string,
+  ): Promise<FundAccountability> {
+    const tenantId = this.tenantContext.requireTenant();
+    const acc = await this.findOne(id);
+
+    if (acc.status !== AccountabilityStatus.SUBMITTED) {
+      throw new BadRequestException(
+        'Only SUBMITTED accountabilities can be approved.',
+      );
+    }
+
+    await this.makerChecker.assertCanAdvance(
+      tenantId,
+      MakerCheckerEntityType.ACCOUNTABILITY,
+      id,
+      MakerCheckerAction.APPROVED,
+    );
+
+    await this.makerChecker.recordAction({
+      tenantId,
+      entityType: MakerCheckerEntityType.ACCOUNTABILITY,
+      entityId: id,
+      action: MakerCheckerAction.APPROVED,
+      level: 3,
+      performedById: user.id,
+      performedByName: user.name ?? user.username,
+      notes,
+    });
+
+    acc.status = AccountabilityStatus.APPROVED;
+    return this.accountabilityRepo.save(acc);
+  }
+
+  async reject(
+    id: number,
+    user: any,
+    notes?: string,
+  ): Promise<FundAccountability> {
+    const tenantId = this.tenantContext.requireTenant();
+    const acc = await this.findOne(id);
+
+    await this.makerChecker.recordAction({
+      tenantId,
+      entityType: MakerCheckerEntityType.ACCOUNTABILITY,
+      entityId: id,
+      action: MakerCheckerAction.REJECTED,
+      level: 2,
+      performedById: user.id,
+      performedByName: user.name ?? user.username,
+      notes,
+    });
+
+    acc.status = AccountabilityStatus.DRAFT;
+    return this.accountabilityRepo.save(acc);
+  }
+
+  async returnForRevision(
+    id: number,
+    user: any,
+    notes?: string,
+  ): Promise<FundAccountability> {
+    const tenantId = this.tenantContext.requireTenant();
+    const acc = await this.findOne(id);
+
+    await this.makerChecker.recordAction({
+      tenantId,
+      entityType: MakerCheckerEntityType.ACCOUNTABILITY,
+      entityId: id,
+      action: MakerCheckerAction.RETURNED_FOR_REVISION,
+      level: 2,
+      performedById: user.id,
+      performedByName: user.name ?? user.username,
+      notes,
+    });
+
+    acc.status = AccountabilityStatus.DRAFT;
+    return this.accountabilityRepo.save(acc);
+  }
+
+  /**
+   * Closes the accountability cycle:
+   * - Computes and persists closing balance
+   * - Marks the linked FundRequisition as CLOSED
+   * The closing balance is then available as surplusFromPrevious on the next requisition.
+   */
+  async close(id: number, user: any): Promise<FundAccountability> {
+    const tenantId = this.tenantContext.requireTenant();
+    const acc = await this.findOne(id);
+
+    if (acc.status !== AccountabilityStatus.APPROVED) {
+      throw new BadRequestException(
+        'Only APPROVED accountabilities can be closed.',
+      );
+    }
+
+    const { closingBalance } = await this.computeClosingBalance(id);
+    acc.closingBalance = closingBalance;
+    await this.accountabilityRepo.save(acc);
+
+    const requisition = await this.requisitionRepo.findOne({
+      where: { id: acc.requisitionId, tenant: { id: tenantId } },
+    });
+    if (!requisition) {
+      throw new NotFoundException(
+        `Requisition #${acc.requisitionId} not found`,
+      );
+    }
+    if (requisition.status !== RequisitionStatus.DISBURSED) {
+      throw new BadRequestException(
+        'The linked requisition must be DISBURSED before closing accountability.',
+      );
+    }
+
+    requisition.status = RequisitionStatus.CLOSED;
+    await this.requisitionRepo.save(requisition);
+
+    await this.auditLog.record({
+      tenantId,
+      entityType: 'FundAccountability',
+      entityId: id,
+      action: AuditAction.UPDATED,
+      field: 'closingBalance',
+      previousValue: null,
+      newValue: closingBalance,
+      performedById: user?.id,
+      performedByName: user?.name ?? user?.username ?? 'system',
+    });
+
+    return this.findOne(id);
+  }
+
+  async getHistory(id: number) {
+    const tenantId = this.tenantContext.requireTenant();
+    return this.makerChecker.getHistory(
+      tenantId,
+      MakerCheckerEntityType.ACCOUNTABILITY,
+      id,
+    );
+  }
+
+  /**
+   * Returns the closing balance from the most recent APPROVED accountability
+   * linked to a CLOSED requisition for this group. Called by FundRequisitionService
+   * when creating a new requisition.
+   */
+  async getPreviousSurplus(tenantId: number, groupId: number): Promise<number> {
+    const result = await this.accountabilityRepo
+      .createQueryBuilder('acc')
+      .innerJoin('fund_requisition', 'req', 'req.id = acc."requisitionId"')
+      .where('acc."tenantId" = :tenantId', { tenantId })
+      .andWhere('acc."groupId" = :groupId', { groupId })
+      .andWhere('req.status = :closed', { closed: RequisitionStatus.CLOSED })
+      .andWhere('acc.status = :approved', {
+        approved: AccountabilityStatus.APPROVED,
+      })
+      .orderBy('req.id', 'DESC')
+      .select('acc."closingBalance"')
+      .getRawOne<{ closingBalance: string }>();
+
+    return result ? Number(result.closingBalance) : 0;
+  }
+}

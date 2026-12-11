@@ -1,0 +1,105 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Post,
+  Query,
+  Request,
+  UseInterceptors,
+} from '@nestjs/common';
+import { ApiTags } from '@nestjs/swagger';
+import { SentryInterceptor } from '../utils/sentry.interceptor';
+import { TenantContextInterceptor } from '../interceptors/tenant-context.interceptor';
+import { MakerCheckerService } from './maker-checker.service';
+import {
+  GetMakerCheckerConfigDto,
+  UpsertMakerCheckerConfigDto,
+} from './dto/maker-checker-config.dto';
+import { AuditLogService } from '../audit/audit.service';
+import { AuditAction } from '../audit/entities/audit-log.entity';
+import { TenantContext } from '../shared/tenant/tenant-context';
+
+@UseInterceptors(SentryInterceptor, TenantContextInterceptor)
+@ApiTags('Maker-Checker')
+@Controller('api/maker-checker')
+export class MakerCheckerController {
+  constructor(
+    private readonly service: MakerCheckerService,
+    private readonly auditLog: AuditLogService,
+    private readonly tenantContext: TenantContext,
+  ) {}
+
+  @Get('config')
+  getConfig(@Query() query: GetMakerCheckerConfigDto) {
+    const tenantId = this.tenantContext.requireTenant();
+    return this.service.getConfig(tenantId, query.groupId, query.entityType);
+  }
+
+  @Post('config')
+  async upsertConfig(
+    @Body() dto: UpsertMakerCheckerConfigDto,
+    @Request() req: any,
+  ) {
+    const tenantId = this.tenantContext.requireTenant();
+    const user = req.user;
+    const userName = user?.name ?? user?.username ?? 'system';
+
+    const existing = await this.service.getConfig(
+      tenantId,
+      dto.groupId,
+      dto.entityType,
+    );
+
+    const saved = await this.service.upsertConfig(
+      tenantId,
+      dto.groupId,
+      dto.entityType,
+      dto.reviewerUserId,
+      dto.approverUserId,
+      dto.currency,
+      user?.id,
+      userName,
+    );
+
+    if (!existing) {
+      await this.auditLog.record({
+        tenantId,
+        entityType: 'MakerCheckerConfig',
+        entityId: saved.id,
+        action: AuditAction.CREATED,
+        newValue: {
+          groupId: saved.groupId,
+          entityType: saved.entityType,
+          reviewerUserId: saved.reviewerUserId,
+          approverUserId: saved.approverUserId,
+          currency: saved.currency,
+        },
+        performedById: user?.id,
+        performedByName: userName,
+      });
+    } else {
+      const fieldsToCheck: Array<keyof typeof dto> = [
+        'reviewerUserId',
+        'approverUserId',
+        'currency',
+      ];
+      for (const field of fieldsToCheck) {
+        if (dto[field] !== existing[field as keyof typeof existing]) {
+          await this.auditLog.record({
+            tenantId,
+            entityType: 'MakerCheckerConfig',
+            entityId: saved.id,
+            action: AuditAction.UPDATED,
+            field: field as string,
+            previousValue: existing[field as keyof typeof existing],
+            newValue: dto[field],
+            performedById: user?.id,
+            performedByName: userName,
+          });
+        }
+      }
+    }
+
+    return saved;
+  }
+}

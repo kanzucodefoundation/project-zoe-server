@@ -11,6 +11,10 @@ import { financeEntities } from './finance/finance.helpers';
 import { tasksEntities } from './tasks/tasks.helpers';
 import { attendanceEntities } from './attendance/attendance.helpers';
 import { notificationsEntities } from './notifications/notifications.helpers';
+import { auditEntities } from './audit/audit.helpers';
+import { makerCheckerEntities } from './maker-checker/maker-checker.helpers';
+import { chartOfAccountsEntities } from './chart-of-accounts/chart-of-accounts.helpers';
+import { budgetEntities } from './budgeting/budget.helpers';
 
 require('dotenv').config();
 
@@ -68,5 +72,9 @@ export const appEntities: any[] = [
   ...tasksEntities,
   ...attendanceEntities,
   ...notificationsEntities,
+  ...auditEntities,
+  ...makerCheckerEntities,
+  ...chartOfAccountsEntities,
+  ...budgetEntities,
 ];
 console.log('#################appEntities#########', appEntities);

@@ -30,6 +30,11 @@ import { redisStore } from 'cache-manager-redis-yet';
 import { AppLogger } from './utils/app-logger.service';
 import { PerformanceMonitoringInterceptor } from './interceptors/performance-monitoring.interceptor';
 import { NotificationsModule } from './notifications/notifications.module';
+import { McpModule } from './mcp/mcp.module';
+import { AuditModule } from './audit/audit.module';
+import { MakerCheckerModule } from './maker-checker/maker-checker.module';
+import { ChartOfAccountsModule } from './chart-of-accounts/chart-of-accounts.module';
+import { BudgetModule } from './budgeting/budget.module';
 
 @Global()
 @Module({
@@ -70,6 +75,11 @@ import { NotificationsModule } from './notifications/notifications.module';
     ServiceRecordingModule,
     AttendanceModule,
     NotificationsModule,
+    McpModule,
+    AuditModule,
+    MakerCheckerModule,
+    ChartOfAccountsModule,
+    BudgetModule,
   ],
   exports: [AppService],
   controllers: [AuthController],
