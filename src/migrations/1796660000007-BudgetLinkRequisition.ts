@@ -20,7 +20,13 @@ export class BudgetLinkRequisition1796660000007 implements MigrationInterface {
         "CREATE TYPE \"public\".\"budget_status_enum\" AS ENUM('DRAFT', 'SUBMITTED', 'APPROVED', 'CLOSED')",
       );
       await queryRunner.query(
+        'ALTER TABLE "budget" ALTER COLUMN "status" DROP DEFAULT',
+      );
+      await queryRunner.query(
         'ALTER TABLE "budget" ALTER COLUMN "status" TYPE "public"."budget_status_enum" USING "status"::text::"public"."budget_status_enum"',
+      );
+      await queryRunner.query(
+        'ALTER TABLE "budget" ALTER COLUMN "status" SET DEFAULT \'DRAFT\'',
       );
       await queryRunner.query(
         'DROP TYPE "public"."budget_status_enum_old" CASCADE',
@@ -76,7 +82,13 @@ export class BudgetLinkRequisition1796660000007 implements MigrationInterface {
       "CREATE TYPE \"public\".\"budget_status_enum\" AS ENUM('DRAFT', 'SUBMITTED', 'APPROVED', 'ACTIVE', 'CLOSED')",
     );
     await queryRunner.query(
+      'ALTER TABLE "budget" ALTER COLUMN "status" DROP DEFAULT',
+    );
+    await queryRunner.query(
       'ALTER TABLE "budget" ALTER COLUMN "status" TYPE "public"."budget_status_enum" USING "status"::text::"public"."budget_status_enum"',
+    );
+    await queryRunner.query(
+      'ALTER TABLE "budget" ALTER COLUMN "status" SET DEFAULT \'DRAFT\'',
     );
     await queryRunner.query(
       'DROP TYPE "public"."budget_status_enum_old" CASCADE',
