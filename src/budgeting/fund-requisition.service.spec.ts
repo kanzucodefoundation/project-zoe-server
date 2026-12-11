@@ -121,13 +121,15 @@ describe('FundRequisitionService', () => {
     it('derives groupId from the linked budget, not the DTO', async () => {
       const budget = makeApprovedBudget({ groupId: GROUP_ID });
       mockBudgetRepo.findOne.mockResolvedValue(budget);
-      mockRequisitionRepo.findOne.mockResolvedValue({
-        ...makeApprovedBudget(),
-        id: 100,
-        requisitionNumber: '2026-001',
-        status: RequisitionStatus.DRAFT,
-        lineItems: [],
-      });
+      mockRequisitionRepo.findOne
+        .mockResolvedValueOnce(null) // outstanding DISBURSED check → none
+        .mockResolvedValueOnce({
+          ...makeApprovedBudget(),
+          id: 100,
+          requisitionNumber: '2026-001',
+          status: RequisitionStatus.DRAFT,
+          lineItems: [],
+        });
 
       await service.create(baseDto, mockUser);
 
@@ -138,13 +140,15 @@ describe('FundRequisitionService', () => {
     it('derives fiscalYear from the linked budget, not the DTO', async () => {
       const budget = makeApprovedBudget({ fiscalYear: 2026 });
       mockBudgetRepo.findOne.mockResolvedValue(budget);
-      mockRequisitionRepo.findOne.mockResolvedValue({
-        ...makeApprovedBudget(),
-        id: 100,
-        requisitionNumber: '2026-001',
-        status: RequisitionStatus.DRAFT,
-        lineItems: [],
-      });
+      mockRequisitionRepo.findOne
+        .mockResolvedValueOnce(null) // outstanding DISBURSED check → none
+        .mockResolvedValueOnce({
+          ...makeApprovedBudget(),
+          id: 100,
+          requisitionNumber: '2026-001',
+          status: RequisitionStatus.DRAFT,
+          lineItems: [],
+        });
 
       await service.create(baseDto, mockUser);
 
@@ -155,13 +159,15 @@ describe('FundRequisitionService', () => {
     it('sets budgetId on the requisition', async () => {
       const budget = makeApprovedBudget();
       mockBudgetRepo.findOne.mockResolvedValue(budget);
-      mockRequisitionRepo.findOne.mockResolvedValue({
-        ...makeApprovedBudget(),
-        id: 100,
-        requisitionNumber: '2026-001',
-        status: RequisitionStatus.DRAFT,
-        lineItems: [],
-      });
+      mockRequisitionRepo.findOne
+        .mockResolvedValueOnce(null) // outstanding DISBURSED check → none
+        .mockResolvedValueOnce({
+          ...makeApprovedBudget(),
+          id: 100,
+          requisitionNumber: '2026-001',
+          status: RequisitionStatus.DRAFT,
+          lineItems: [],
+        });
 
       await service.create(baseDto, mockUser);
 
@@ -172,13 +178,15 @@ describe('FundRequisitionService', () => {
     it('creates the requisition with DRAFT status', async () => {
       const budget = makeApprovedBudget();
       mockBudgetRepo.findOne.mockResolvedValue(budget);
-      mockRequisitionRepo.findOne.mockResolvedValue({
-        ...makeApprovedBudget(),
-        id: 100,
-        requisitionNumber: '2026-001',
-        status: RequisitionStatus.DRAFT,
-        lineItems: [],
-      });
+      mockRequisitionRepo.findOne
+        .mockResolvedValueOnce(null) // outstanding DISBURSED check → none
+        .mockResolvedValueOnce({
+          ...makeApprovedBudget(),
+          id: 100,
+          requisitionNumber: '2026-001',
+          status: RequisitionStatus.DRAFT,
+          lineItems: [],
+        });
 
       await service.create(baseDto, mockUser);
 

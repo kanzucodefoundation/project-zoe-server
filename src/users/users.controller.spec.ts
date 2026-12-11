@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { UsersController } from './users.controller';
 import { UsersService } from './users.service';
+import { UserApiKeyService } from './user-api-key.service';
 
 describe('Users Controller', () => {
   let controller: UsersController;
@@ -48,13 +49,21 @@ describe('Users Controller', () => {
     }),
   };
 
+  const mockApiKeyService = {
+    list: jest.fn().mockResolvedValue([]),
+    issue: jest.fn(),
+    revoke: jest.fn(),
+  };
+
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [UsersController],
-      providers: [UsersService],
+      providers: [UsersService, UserApiKeyService],
     })
       .overrideProvider(UsersService)
       .useValue(mockUsersService)
+      .overrideProvider(UserApiKeyService)
+      .useValue(mockApiKeyService)
       .compile();
 
     controller = module.get<UsersController>(UsersController);
