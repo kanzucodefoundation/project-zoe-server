@@ -28,6 +28,7 @@ import {
   MakerCheckerAction,
   MakerCheckerEntityType,
 } from '../maker-checker/enums/maker-checker.enum';
+import { MakerCheckerLog } from '../maker-checker/entities/maker-checker-log.entity';
 
 @Injectable()
 export class FundAccountabilityService {
@@ -37,12 +38,15 @@ export class FundAccountabilityService {
   private readonly reqLineItemRepo: Repository<RequisitionLineItem>;
   private readonly logger = new Logger(FundAccountabilityService.name);
 
+  private readonly connection: Connection;
+
   constructor(
     @Inject('CONNECTION') connection: Connection,
     private readonly tenantContext: TenantContext,
     private readonly auditLog: AuditLogService,
     private readonly makerChecker: MakerCheckerService,
   ) {
+    this.connection = connection;
     this.accountabilityRepo = connection.getRepository(FundAccountability);
     this.lineItemRepo = connection.getRepository(AccountabilityLineItem);
     this.requisitionRepo = connection.getRepository(FundRequisition);
@@ -259,29 +263,42 @@ export class FundAccountabilityService {
     dto: AddUnplannedLineItemDto,
     user: any,
   ): Promise<AccountabilityLineItem> {
-    const acc = await this.findOne(id);
+    const tenantId = this.tenantContext.requireTenant();
 
-    if (acc.status !== AccountabilityStatus.DRAFT) {
-      throw new BadRequestException(
-        'Line items can only be added to DRAFT accountabilities.',
-      );
-    }
+    return this.connection.transaction(async (manager) => {
+      // Lock without relations — PostgreSQL rejects FOR UPDATE with LEFT JOIN
+      const acc = await manager.findOne(FundAccountability, {
+        where: { id, tenant: { id: tenantId } },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!acc) throw new NotFoundException(`Accountability #${id} not found`);
+      if (acc.status !== AccountabilityStatus.DRAFT) {
+        throw new BadRequestException(
+          'Line items can only be added to DRAFT accountabilities.',
+        );
+      }
 
-    const maxSort = acc.lineItems?.length
-      ? Math.max(...acc.lineItems.map((li) => li.sortOrder))
-      : -1;
+      // Load line items separately — parent lock is still held
+      const existingItems = await manager.find(AccountabilityLineItem, {
+        where: { accountability: { id } },
+        order: { sortOrder: 'ASC' },
+      });
+      const maxSort = existingItems.length
+        ? Math.max(...existingItems.map((li) => li.sortOrder))
+        : -1;
 
-    const li = new AccountabilityLineItem();
-    li.accountability = { id } as FundAccountability;
-    li.requisitionLineItemId = null;
-    li.accountCode = dto.accountCode.toUpperCase();
-    li.description = dto.description;
-    li.amountBudgeted = 0;
-    li.amountExpended = dto.amountExpended;
-    li.variance = 0 - dto.amountExpended;
-    li.sortOrder = dto.sortOrder ?? maxSort + 1;
+      const li = new AccountabilityLineItem();
+      li.accountability = { id } as FundAccountability;
+      li.requisitionLineItemId = null;
+      li.accountCode = dto.accountCode.toUpperCase();
+      li.description = dto.description;
+      li.amountBudgeted = 0;
+      li.amountExpended = dto.amountExpended;
+      li.variance = 0 - dto.amountExpended;
+      li.sortOrder = dto.sortOrder ?? maxSort + 1;
 
-    return this.lineItemRepo.save(li);
+      return manager.save(AccountabilityLineItem, li);
+    });
   }
 
   async removeUnplannedLineItem(
@@ -325,7 +342,9 @@ export class FundAccountabilityService {
     });
 
     const totalReceived =
-      Number(acc.amountReceived) + Number(acc.additionalFundsReceived);
+      Number(acc.amountReceived) +
+      Number(acc.additionalFundsReceived) +
+      Number(acc.requisition?.surplusFromPrevious ?? 0);
     const totalExpended = lineItems.reduce(
       (sum, li) => sum + Number(li.amountExpended),
       0,
@@ -347,8 +366,9 @@ export class FundAccountabilityService {
     notes?: string,
   ): Promise<FundAccountability> {
     const tenantId = this.tenantContext.requireTenant();
-    const acc = await this.findOne(id);
 
+    // Pre-flight check outside the lock (fast path for bad status)
+    const acc = await this.findOne(id);
     if (acc.status !== AccountabilityStatus.DRAFT) {
       throw new BadRequestException(
         'Only DRAFT accountabilities can be submitted.',
@@ -360,19 +380,35 @@ export class FundAccountabilityService {
       );
     }
 
-    await this.makerChecker.recordAction({
-      tenantId,
-      entityType: MakerCheckerEntityType.ACCOUNTABILITY,
-      entityId: id,
-      action: MakerCheckerAction.SUBMITTED,
-      level: 1,
-      performedById: user.id,
-      performedByName: user.name ?? user.username,
-      notes,
+    // Lock, record the submission log, and flip status atomically so a concurrent
+    // rejected request cannot leave an orphaned SUBMITTED log entry.
+    await this.connection.transaction(async (manager) => {
+      const locked = await manager.findOne(FundAccountability, {
+        where: { id, tenant: { id: tenantId } },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!locked || locked.status !== AccountabilityStatus.DRAFT) {
+        throw new BadRequestException(
+          'Only DRAFT accountabilities can be submitted.',
+        );
+      }
+
+      const logEntry = new MakerCheckerLog();
+      logEntry.tenant = { id: tenantId } as Tenant;
+      logEntry.entityType = MakerCheckerEntityType.ACCOUNTABILITY;
+      logEntry.entityId = id;
+      logEntry.action = MakerCheckerAction.SUBMITTED;
+      logEntry.level = 1;
+      logEntry.performedById = user.id;
+      logEntry.performedByName = user.name ?? user.username;
+      logEntry.notes = notes ?? null;
+      await manager.save(MakerCheckerLog, logEntry);
+
+      locked.status = AccountabilityStatus.SUBMITTED;
+      await manager.save(FundAccountability, locked);
     });
 
-    acc.status = AccountabilityStatus.SUBMITTED;
-    return this.accountabilityRepo.save(acc);
+    return this.findOne(id);
   }
 
   async review(
@@ -454,6 +490,12 @@ export class FundAccountabilityService {
     const tenantId = this.tenantContext.requireTenant();
     const acc = await this.findOne(id);
 
+    if (acc.requisition?.status === RequisitionStatus.CLOSED) {
+      throw new BadRequestException(
+        'Cannot revise an accountability whose cycle is already closed.',
+      );
+    }
+
     await this.makerChecker.recordAction({
       tenantId,
       entityType: MakerCheckerEntityType.ACCOUNTABILITY,
@@ -476,6 +518,12 @@ export class FundAccountabilityService {
   ): Promise<FundAccountability> {
     const tenantId = this.tenantContext.requireTenant();
     const acc = await this.findOne(id);
+
+    if (acc.requisition?.status === RequisitionStatus.CLOSED) {
+      throw new BadRequestException(
+        'Cannot revise an accountability whose cycle is already closed.',
+      );
+    }
 
     await this.makerChecker.recordAction({
       tenantId,
@@ -558,8 +606,12 @@ export class FundAccountabilityService {
    * linked to a CLOSED requisition for this group. Called by FundRequisitionService
    * when creating a new requisition.
    */
-  async getPreviousSurplus(tenantId: number, groupId: number): Promise<number> {
-    const result = await this.accountabilityRepo
+  async getPreviousSurplus(
+    tenantId: number,
+    groupId: number,
+    beforeRequisitionId?: number,
+  ): Promise<number> {
+    const qb = this.accountabilityRepo
       .createQueryBuilder('acc')
       .innerJoin('fund_requisition', 'req', 'req.id = acc."requisitionId"')
       .where('acc."tenantId" = :tenantId', { tenantId })
@@ -569,9 +621,13 @@ export class FundAccountabilityService {
         approved: AccountabilityStatus.APPROVED,
       })
       .orderBy('req.id', 'DESC')
-      .select('acc."closingBalance"')
-      .getRawOne<{ closingBalance: string }>();
+      .select('acc."closingBalance"');
 
+    if (beforeRequisitionId !== undefined) {
+      qb.andWhere('req.id < :beforeRequisitionId', { beforeRequisitionId });
+    }
+
+    const result = await qb.getRawOne<{ closingBalance: string }>();
     return result ? Number(result.closingBalance) : 0;
   }
 }
