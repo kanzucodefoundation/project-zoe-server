@@ -1,9 +1,11 @@
 import {
+  IsArray,
   IsInt,
   IsNotEmpty,
   IsNumber,
   IsOptional,
   IsString,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
@@ -27,17 +29,18 @@ export class UpdateLineItemExpendedDto {
 
 export class UpdateAccountabilityDto {
   @ApiPropertyOptional()
-  @IsOptional()
+  @ValidateIf((o) => o.amountReceived !== undefined)
   @IsNumber()
   amountReceived?: number;
 
   @ApiPropertyOptional()
-  @IsOptional()
+  @ValidateIf((o) => o.additionalFundsReceived !== undefined)
   @IsNumber()
   additionalFundsReceived?: number;
 
   @ApiPropertyOptional({ type: [UpdateLineItemExpendedDto] })
   @IsOptional()
+  @IsArray()
   @ValidateNested({ each: true })
   @Type(() => UpdateLineItemExpendedDto)
   lineItems?: UpdateLineItemExpendedDto[];

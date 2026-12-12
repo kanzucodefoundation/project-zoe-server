@@ -306,27 +306,38 @@ export class FundAccountabilityService {
     lineItemId: number,
     user: any,
   ): Promise<void> {
-    const acc = await this.findOne(accountabilityId);
+    const tenantId = this.tenantContext.requireTenant();
 
-    if (acc.status !== AccountabilityStatus.DRAFT) {
-      throw new BadRequestException(
-        'Line items can only be removed from DRAFT accountabilities.',
-      );
-    }
+    await this.connection.transaction(async (manager) => {
+      // Lock without relations — PostgreSQL rejects FOR UPDATE with LEFT JOIN
+      const acc = await manager.findOne(FundAccountability, {
+        where: { id: accountabilityId, tenant: { id: tenantId } },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!acc)
+        throw new NotFoundException(
+          `Accountability #${accountabilityId} not found`,
+        );
+      if (acc.status !== AccountabilityStatus.DRAFT) {
+        throw new BadRequestException(
+          'Line items can only be removed from DRAFT accountabilities.',
+        );
+      }
 
-    const li = await this.lineItemRepo.findOne({
-      where: { id: lineItemId, accountability: { id: accountabilityId } },
+      const li = await manager.findOne(AccountabilityLineItem, {
+        where: { id: lineItemId, accountability: { id: accountabilityId } },
+      });
+      if (!li) {
+        throw new NotFoundException(`Line item #${lineItemId} not found`);
+      }
+      if (li.requisitionLineItemId !== null) {
+        throw new BadRequestException(
+          'Only unplanned line items (not from the original requisition) can be deleted.',
+        );
+      }
+
+      await manager.remove(AccountabilityLineItem, li);
     });
-    if (!li) {
-      throw new NotFoundException(`Line item #${lineItemId} not found`);
-    }
-    if (li.requisitionLineItemId !== null) {
-      throw new BadRequestException(
-        'Only unplanned line items (not from the original requisition) can be deleted.',
-      );
-    }
-
-    await this.lineItemRepo.remove(li);
   }
 
   async computeClosingBalance(id: number): Promise<{
@@ -548,34 +559,52 @@ export class FundAccountabilityService {
    */
   async close(id: number, user: any): Promise<FundAccountability> {
     const tenantId = this.tenantContext.requireTenant();
-    const acc = await this.findOne(id);
 
+    // Pre-flight: fast path for bad status before acquiring locks.
+    const acc = await this.findOne(id);
     if (acc.status !== AccountabilityStatus.APPROVED) {
       throw new BadRequestException(
         'Only APPROVED accountabilities can be closed.',
       );
     }
 
+    // Balance is computed before the transaction. The accountability is APPROVED
+    // so update() rejects concurrent line-item edits — the balance is stable.
     const { closingBalance } = await this.computeClosingBalance(id);
-    acc.closingBalance = closingBalance;
-    await this.accountabilityRepo.save(acc);
 
-    const requisition = await this.requisitionRepo.findOne({
-      where: { id: acc.requisitionId, tenant: { id: tenantId } },
+    // Lock both rows and write them atomically. A crash between the two saves
+    // in the old code left closingBalance written but the requisition still
+    // DISBURSED, making the surplus invisible to future requisitions.
+    await this.connection.transaction(async (manager) => {
+      const lockedAcc = await manager.findOne(FundAccountability, {
+        where: { id, tenant: { id: tenantId } },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!lockedAcc || lockedAcc.status !== AccountabilityStatus.APPROVED) {
+        throw new BadRequestException(
+          'Only APPROVED accountabilities can be closed.',
+        );
+      }
+      lockedAcc.closingBalance = closingBalance;
+      await manager.save(FundAccountability, lockedAcc);
+
+      const requisition = await manager.findOne(FundRequisition, {
+        where: { id: lockedAcc.requisitionId, tenant: { id: tenantId } },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!requisition) {
+        throw new NotFoundException(
+          `Requisition #${lockedAcc.requisitionId} not found`,
+        );
+      }
+      if (requisition.status !== RequisitionStatus.DISBURSED) {
+        throw new BadRequestException(
+          'The linked requisition must be DISBURSED before closing accountability.',
+        );
+      }
+      requisition.status = RequisitionStatus.CLOSED;
+      await manager.save(FundRequisition, requisition);
     });
-    if (!requisition) {
-      throw new NotFoundException(
-        `Requisition #${acc.requisitionId} not found`,
-      );
-    }
-    if (requisition.status !== RequisitionStatus.DISBURSED) {
-      throw new BadRequestException(
-        'The linked requisition must be DISBURSED before closing accountability.',
-      );
-    }
-
-    requisition.status = RequisitionStatus.CLOSED;
-    await this.requisitionRepo.save(requisition);
 
     await this.auditLog.record({
       tenantId,
