@@ -153,6 +153,34 @@ export class FinanceOverviewService {
       });
     }
 
+    // If every child row has no financial data in its subtree, this group is
+    // the financial leaf — budget records live here, not below. Fall back to
+    // requisition detail view rather than showing an all-zero table.
+    const isFinanciallyEmpty = rows.every(
+      (r) =>
+        r.budget === 0 &&
+        r.disbursed === 0 &&
+        r.accounted === 0 &&
+        r.openAdvances === 0 &&
+        r.pendingMyAction === 0,
+    );
+
+    if (isFinanciallyEmpty) {
+      const leafRequisitions = await this.requisitionRepo.find({
+        where: { tenant: { id: tenantId }, groupId },
+        relations: ['lineItems'],
+        order: { fiscalYear: 'DESC', requisitionNumber: 'ASC' },
+      });
+      return {
+        groupId,
+        groupName: group.name,
+        isLeaf: true,
+        rows: [],
+        leafRequisitions,
+        totals: zeroTotals,
+      };
+    }
+
     const totals: GroupOverviewTotals = {
       budget: rows.reduce((s, r) => s + r.budget, 0),
       disbursed: rows.reduce((s, r) => s + r.disbursed, 0),

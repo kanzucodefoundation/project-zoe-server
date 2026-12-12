@@ -183,6 +183,17 @@ describe('FinanceOverviewService', () => {
       });
       // No subtree descendants for either child
       mockGroupPermissions.getDescendantGroupIds.mockResolvedValue([]);
+      // Default: child A has a budget so rows are non-zero and the financial-leaf
+      // fallback does not trigger (individual tests override as needed)
+      mockBudgetRepo.find.mockResolvedValue([
+        {
+          id: 20,
+          groupId: CHILD_A_ID,
+          fiscalYear: 2026,
+          status: BudgetStatus.APPROVED,
+        },
+      ]);
+      mockLineItemRepo.find.mockResolvedValue([{ budgetedAmount: 1000 }]);
     });
 
     it('returns isLeaf=false with one row per child', async () => {
@@ -307,6 +318,35 @@ describe('FinanceOverviewService', () => {
       const childBRow = result.rows.find((r) => r.groupId === CHILD_B_ID)!;
       expect(childARow.pendingMyAction).toBe(1);
       expect(childBRow.pendingMyAction).toBe(0);
+    });
+
+    it('falls back to financial leaf when all child rows have zero data', async () => {
+      // Override: no budgets anywhere in subtrees → all rows zero
+      mockBudgetRepo.find.mockResolvedValue([]);
+      mockLineItemRepo.find.mockResolvedValue([]);
+      // computeFinancials calls requisitionRepo with a status filter; the leaf
+      // fallback calls it without one. Scope the mock so only the leaf call
+      // returns data, keeping child rows at zero.
+      mockRequisitionRepo.find.mockImplementation(({ where }: any) => {
+        if (where?.status) return Promise.resolve([]);
+        return Promise.resolve([
+          {
+            id: 99,
+            groupId: GROUP_ID,
+            requisitionNumber: 'REQ-099',
+            status: RequisitionStatus.SUBMITTED,
+            amountDue: 200,
+            lineItems: [],
+          },
+        ]);
+      });
+
+      const result = await service.getGroupOverview(GROUP_ID, mockUser);
+
+      expect(result.isLeaf).toBe(true);
+      expect(result.rows).toHaveLength(0);
+      expect(result.leafRequisitions).toHaveLength(1);
+      expect(result.leafRequisitions![0].requisitionNumber).toBe('REQ-099');
     });
 
     it('sums totals across all child rows', async () => {
