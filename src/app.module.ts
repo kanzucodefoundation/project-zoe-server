@@ -25,6 +25,7 @@ import { TasksModule } from './tasks/tasks.module';
 import { ServiceRecordingModule } from './service-recording/service-recording.module';
 import { AttendanceModule } from './attendance/attendance.module';
 import { Tenant } from './tenants/entities/tenant.entity';
+import { TenantSetting } from './tenants/entities/tenant-setting.entity';
 import { TenantHeaderMiddleware } from './middleware/tenant-header.middleware';
 import { JwtAuthGuard } from './auth/guards/jwt-auth.guard';
 import { redisStore } from 'cache-manager-redis-yet';
@@ -51,7 +52,7 @@ import { QuickBooksModule } from './integrations/quickbooks/quickbooks.module';
     }),
     TypeOrmModule.forRoot({
       ...config.database,
-      entities: [...appEntities, Tenant],
+      entities: [...appEntities, Tenant, TenantSetting],
       schema: 'public', // Use public schema for row-level multi-tenancy
     }),
     UsersModule,

@@ -5,6 +5,8 @@ import {
   BadRequestException,
   forwardRef,
 } from '@nestjs/common';
+import { TenantSettingsService } from './tenant-settings.service';
+import { TenantSettingsController } from './tenant-settings.controller';
 import { REQUEST } from '@nestjs/core';
 import { TenantsService } from './tenants.service';
 import { DbService } from 'src/shared/db.service';
@@ -130,13 +132,20 @@ const connectionFactory = {
 @Global()
 @Module({
   imports: [forwardRef(() => SeedModule), forwardRef(() => UsersModule)],
+  controllers: [TenantSettingsController],
   providers: [
     tenantValidationProvider,
     connectionFactory,
     TenantsService,
+    TenantSettingsService,
     DbService,
     TenantContext,
   ],
-  exports: ['CONNECTION', 'TENANT_VALIDATOR', TenantContext],
+  exports: [
+    'CONNECTION',
+    'TENANT_VALIDATOR',
+    TenantContext,
+    TenantSettingsService,
+  ],
 })
 export class TenantsModule {}
