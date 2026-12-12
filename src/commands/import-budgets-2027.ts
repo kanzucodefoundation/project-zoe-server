@@ -4,8 +4,11 @@
  * Reads GKE_Pastors_2027_Budgets.xlsx (must be in the project root) and
  * creates Budget + BudgetLineItem records for each WHM location.
  *
- * Only EXPENDITURE rows with a non-zero budgeted amount are imported.
- * Idempotent: skips any (tenant, groupId, fiscalYear=2027) that already exists.
+ * Both INCOME rows (mapped to Y-codes) and EXPENDITURE rows (E-codes) with a
+ * non-zero budgeted amount are imported. Income items use a fixed
+ * description→Y-code lookup because the sheets carry no code in col1 for
+ * the income section. Idempotent: skips any (tenant, groupId, fiscalYear=2027)
+ * that already exists.
  *
  * Run (dry-run first to verify):
  *   npm run import:whm:budgets:2027 -- --dry-run
@@ -155,6 +158,23 @@ function normalizeUnitType(
   return BudgetLineItemUnitType.ANNUAL;
 }
 
+/**
+ * Maps the fixed income item descriptions used in WHM budget sheets to their
+ * Y-codes in the chart of accounts. Income rows carry no code in col1, so
+ * matching by normalised description is the only option.
+ */
+const INCOME_CODE_MAP: Record<string, string> = {
+  tithes: 'Y100',
+  offertory: 'Y200',
+  'arise and build': 'Y400',
+  'buy the land': 'Y800',
+  donations: 'Y600',
+  'other income': 'Y700',
+  'investment income': 'Y900',
+  'products & services': 'Y500',
+  'products and services': 'Y500',
+};
+
 const SKIP_DESCRIPTIONS = new Set([
   'sub-total',
   'total assets',
@@ -200,6 +220,7 @@ function shouldSkipDescription(desc: string): boolean {
 function parseBudgetSheet(ws: ExcelJS.Worksheet): ParsedLineItem[] {
   const items: ParsedLineItem[] = [];
   let currentCode: string | null = null;
+  let inIncome = false;
   let inExpenditure = false;
   let sortOrder = 0;
 
@@ -213,22 +234,36 @@ function parseBudgetSheet(ws: ExcelJS.Worksheet): ParsedLineItem[] {
     const col6 = extractNumber(row.getCell(6)); // total cost
     const col7 = extractString(row.getCell(7)); // assumptions
 
-    // Detect section header: col1 is a string starting with E (like "E100", "E200")
+    // Detect INCOME section header: blank col1, col2 = "INCOME"
+    if (!col1 && col2 && col2.toLowerCase().trim() === 'income') {
+      inIncome = true;
+      inExpenditure = false;
+      continue;
+    }
+
+    // Detect EXPENDITURE section header: blank col1, col2 = "EXPENDITURE"
+    if (!col1 && col2 && col2.toLowerCase().trim() === 'expenditure') {
+      inIncome = false;
+      inExpenditure = true;
+      continue;
+    }
+
+    // Detect E-code section header: col1 is a string like "E100", "E200"
     if (typeof col1 === 'string' && /^E\d+$/.test(col1.trim())) {
       currentCode = col1.trim();
       inExpenditure = true;
-      continue; // skip section header rows
+      continue;
     }
 
-    // Detect sub-section header: col1 is a number >= 100 (like 110, 120, 210)
+    // Detect E-code sub-section header: col1 is a number >= 100 (like 110, 120)
     if (typeof col1 === 'number' && col1 >= 100 && col1 < 10000) {
       currentCode = `E${col1}`;
       inExpenditure = true;
-      continue; // skip sub-section header rows
+      continue;
     }
 
-    // Skip until we enter the expenditure section
-    if (!inExpenditure) continue;
+    // Skip until we enter a known section
+    if (!inIncome && !inExpenditure) continue;
 
     // Skip rows with no description
     if (!col2) continue;
@@ -236,28 +271,48 @@ function parseBudgetSheet(ws: ExcelJS.Worksheet): ParsedLineItem[] {
     // Skip section/total/subtotal labels
     if (shouldSkipDescription(col2)) continue;
 
-    // Skip section summary rows: non-zero total but no qty and no unit_cost.
-    // This catches Sub-totals, "Total Garage", section-name summaries, and
-    // "UNALLOCATED INCOME / (DEFICIT)" rows that share that shape.
-    if (col4 === 0 && col5 === 0 && col6 > 0) continue;
+    if (inIncome) {
+      // Income rows carry no account code in col1; map by description.
+      const yCode = INCOME_CODE_MAP[col2.toLowerCase().trim()];
+      if (!yCode) continue; // unknown description (e.g. "Total Income")
 
-    // Skip items with zero budgeted amount (line not filled in)
-    const computedAmount = col6 !== 0 ? col6 : col4 * col5;
-    if (computedAmount === 0) continue;
+      // Some sheets put amount only in col6; Sonde-style sheets use col4*col5.
+      const amount = col6 !== 0 ? col6 : col4 * col5;
+      if (amount === 0) continue;
 
-    // We have a valid line item
-    items.push({
-      accountCode: currentCode ?? 'E100',
-      description: col2,
-      unitType: normalizeUnitType(
-        typeof col3 === 'number' || typeof col3 === 'string' ? col3 : null,
-      ),
-      quantity: col4 > 0 ? col4 : null,
-      unitCost: col5 > 0 ? col5 : null,
-      budgetedAmount: computedAmount,
-      assumptions: col7,
-    });
-    sortOrder++;
+      items.push({
+        accountCode: yCode,
+        description: col2,
+        unitType: BudgetLineItemUnitType.ANNUAL,
+        quantity: null,
+        unitCost: null,
+        budgetedAmount: amount,
+        assumptions: col7,
+      });
+      sortOrder++;
+    } else {
+      // Skip section summary rows: non-zero total but no qty and no unit_cost.
+      // This catches Sub-totals, "Total Garage", section-name summaries, and
+      // "UNALLOCATED INCOME / (DEFICIT)" rows that share that shape.
+      if (col4 === 0 && col5 === 0 && col6 > 0) continue;
+
+      // Skip items with zero budgeted amount (line not filled in)
+      const computedAmount = col6 !== 0 ? col6 : col4 * col5;
+      if (computedAmount === 0) continue;
+
+      items.push({
+        accountCode: currentCode ?? 'E100',
+        description: col2,
+        unitType: normalizeUnitType(
+          typeof col3 === 'number' || typeof col3 === 'string' ? col3 : null,
+        ),
+        quantity: col4 > 0 ? col4 : null,
+        unitCost: col5 > 0 ? col5 : null,
+        budgetedAmount: computedAmount,
+        assumptions: col7,
+      });
+      sortOrder++;
+    }
   }
 
   return items;
