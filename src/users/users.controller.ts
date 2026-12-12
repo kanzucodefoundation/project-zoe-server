@@ -41,7 +41,7 @@ export class UsersController {
 
   @Get('api-keys')
   async listApiKeys(@Request() req: any): Promise<ApiKeyResponseDto[]> {
-    const keys = await this.apiKeyService.list(req.user.sub);
+    const keys = await this.apiKeyService.list(req.user.sub, req.tenantId);
     return keys.map(({ id, label, createdAt, lastUsedAt, revokedAt }) => ({
       id,
       label,
@@ -62,7 +62,7 @@ export class UsersController {
       tenantId,
       body.label,
     );
-    const keys = await this.apiKeyService.list(req.user.sub);
+    const keys = await this.apiKeyService.list(req.user.sub, tenantId);
     const record = keys.find((k) => k.id === id);
     return {
       id: record!.id,
@@ -79,7 +79,7 @@ export class UsersController {
     @Param('id', ParseIntPipe) id: number,
     @Request() req: any,
   ): Promise<void> {
-    await this.apiKeyService.revoke(id, req.user.sub);
+    await this.apiKeyService.revoke(id, req.user.sub, req.tenantId);
   }
 
   @Get()

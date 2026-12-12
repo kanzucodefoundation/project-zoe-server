@@ -38,14 +38,17 @@ export class UserApiKeyService {
     return { key: raw, id: saved.id };
   }
 
-  async list(userId: number): Promise<Omit<UserApiKey, 'keyHash'>[]> {
-    const keys = await this.repo.find({ where: { userId } });
+  async list(
+    userId: number,
+    tenantId: number,
+  ): Promise<Omit<UserApiKey, 'keyHash'>[]> {
+    const keys = await this.repo.find({ where: { userId, tenantId } });
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     return keys.map(({ keyHash: _hash, ...rest }) => rest);
   }
 
-  async revoke(id: number, userId: number): Promise<void> {
-    const key = await this.repo.findOne({ where: { id, userId } });
+  async revoke(id: number, userId: number, tenantId: number): Promise<void> {
+    const key = await this.repo.findOne({ where: { id, userId, tenantId } });
     if (!key) throw new NotFoundException('API key not found');
     key.revokedAt = new Date();
     await this.repo.save(key);
@@ -59,8 +62,9 @@ export class UserApiKeyService {
     if (!key || key.revokedAt) {
       throw new UnauthorizedException('Invalid or revoked API key');
     }
-    key.lastUsedAt = new Date();
-    await this.repo.save(key);
+    // Update only lastUsedAt — saving the full entity risks overwriting a
+    // revokedAt timestamp set by a concurrent revoke() call.
+    await this.repo.update(key.id, { lastUsedAt: new Date() });
     return { userId: key.userId, tenantId: key.tenantId };
   }
 }
