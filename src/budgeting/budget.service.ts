@@ -5,9 +5,10 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { Connection, Repository } from 'typeorm';
+import { Connection, In, Repository } from 'typeorm';
 import { Budget } from './entities/budget.entity';
 import { BudgetLineItem } from './entities/budget-line-item.entity';
+import Group from '../groups/entities/group.entity';
 import { BudgetStatus } from './enums/budget.enum';
 import {
   CreateBudgetDto,
@@ -29,6 +30,7 @@ import { IBudgetPlugin } from '../finance/interfaces/budget-plugin.interface';
 export class BudgetService {
   private readonly budgetRepo: Repository<Budget>;
   private readonly lineItemRepo: Repository<BudgetLineItem>;
+  private readonly groupRepo: Repository<Group>;
   private readonly logger = new Logger(BudgetService.name);
   private plugin: IBudgetPlugin | null = null;
 
@@ -40,6 +42,7 @@ export class BudgetService {
   ) {
     this.budgetRepo = connection.getRepository(Budget);
     this.lineItemRepo = connection.getRepository(BudgetLineItem);
+    this.groupRepo = connection.getRepository(Group);
   }
 
   registerPlugin(plugin: IBudgetPlugin): void {
@@ -93,13 +96,33 @@ export class BudgetService {
     return this.findOne(saved.id);
   }
 
-  async findAll(dto: SearchBudgetDto): Promise<Budget[]> {
+  async findAll(
+    dto: SearchBudgetDto,
+  ): Promise<Array<Budget & { groupName: string | null }>> {
     const tenantId = this.tenantContext.requireTenant();
     const where: any = { tenant: { id: tenantId } };
     if (dto.groupId) where.groupId = dto.groupId;
     if (dto.fiscalYear) where.fiscalYear = dto.fiscalYear;
     if (dto.status) where.status = dto.status;
-    return this.budgetRepo.find({ where, order: { fiscalYear: 'DESC' } });
+    const budgets = await this.budgetRepo.find({
+      where,
+      order: { fiscalYear: 'DESC' },
+    });
+
+    const groupIds = [...new Set(budgets.map((b) => b.groupId))];
+    const groups =
+      groupIds.length > 0
+        ? await this.groupRepo.find({
+            where: { id: In(groupIds) },
+            select: ['id', 'name'],
+          })
+        : [];
+    const nameMap = new Map(groups.map((g) => [g.id, g.name]));
+
+    return budgets.map((b) => ({
+      ...b,
+      groupName: nameMap.get(b.groupId) ?? null,
+    }));
   }
 
   async findOne(id: number): Promise<Budget> {
