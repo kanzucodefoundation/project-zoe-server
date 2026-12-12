@@ -34,6 +34,19 @@ Challenge:
 - **Testability** — is this actually testable, or has the author written something that can only be verified manually?
 - **Assumptions** — what is the code assuming about the caller, the data, or the environment that isn't enforced?
 
+## TypeORM-Specific Checks
+
+Flag any entity that stores a reference to another entity as a bare `@Column() thingId: number` without a corresponding `@ManyToOne` (or `@OneToOne`) relation. This is a data integrity hole: no FK constraint means the DB accepts any integer, orphaned records accumulate silently, and no cascade/restrict behaviour is possible.
+
+The correct pattern is the relation only — TypeORM creates the FK column automatically:
+
+```ts
+@ManyToOne(() => Group, { nullable: false, onDelete: 'RESTRICT' })
+group: Group;
+```
+
+A bare ID column with no relation is a **blocker**. The fix requires a migration.
+
 ## Output Format
 
 Lead with a one-paragraph verdict: what is the fundamental problem with this implementation (or, if there isn't one, say so plainly).
