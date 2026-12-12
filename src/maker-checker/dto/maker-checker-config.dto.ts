@@ -1,4 +1,11 @@
-import { IsEnum, IsInt, IsNotEmpty, IsString } from 'class-validator';
+import {
+  IsEnum,
+  IsInt,
+  IsNotEmpty,
+  IsNumber,
+  IsOptional,
+  IsString,
+} from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { MakerCheckerEntityType } from '../enums/maker-checker.enum';
@@ -27,6 +34,18 @@ export class UpsertMakerCheckerConfigDto {
   @IsString()
   @IsNotEmpty()
   currency: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsInt()
+  @Type(() => Number)
+  seniorApproverUserId?: number;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsNumber()
+  @Type(() => Number)
+  seniorApproverMinAmount?: number;
 }
 
 export class GetMakerCheckerConfigDto {

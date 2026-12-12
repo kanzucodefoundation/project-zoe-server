@@ -1223,9 +1223,7 @@ export class GroupsService {
       groupId,
     );
     if (!hasAccess) {
-      throw new ClientFriendlyException(
-        'Access denied to this location group',
-      );
+      throw new ClientFriendlyException('Access denied to this location group');
     }
 
     const group = await this.tenantAwareGroupRepository.findOne({
@@ -1233,5 +1231,29 @@ export class GroupsService {
       select: ['id', 'name'],
     });
     return group ? { id: group.id, name: group.name } : null;
+  }
+
+  async getGroupsByMembership(
+    user: any,
+    role?: GroupRole,
+  ): Promise<{ id: number; name: string }[]> {
+    if (!user?.contactId) return [];
+
+    const where: any = { contactId: user.contactId, isActive: true };
+    if (role) where.role = role;
+
+    const memberships = await this.membershipRepository.find({
+      where,
+      select: ['groupId'],
+    });
+    if (memberships.length === 0) return [];
+
+    const groupIds = memberships.map((m) => m.groupId);
+    const groups = await this.tenantAwareGroupRepository.find({
+      where: { id: In(groupIds) },
+      select: ['id', 'name'],
+      order: { name: 'ASC' },
+    });
+    return groups.map((g) => ({ id: g.id, name: g.name }));
   }
 }

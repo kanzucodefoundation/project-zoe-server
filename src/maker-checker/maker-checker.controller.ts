@@ -59,6 +59,8 @@ export class MakerCheckerController {
       dto.currency,
       user?.id,
       userName,
+      dto.seniorApproverUserId ?? null,
+      dto.seniorApproverMinAmount ?? null,
     );
 
     if (!existing) {
@@ -73,6 +75,8 @@ export class MakerCheckerController {
           reviewerUserId: saved.reviewerUserId,
           approverUserId: saved.approverUserId,
           currency: saved.currency,
+          seniorApproverUserId: saved.seniorApproverUserId,
+          seniorApproverMinAmount: saved.seniorApproverMinAmount,
         },
         performedById: user?.id,
         performedByName: userName,
@@ -82,6 +86,8 @@ export class MakerCheckerController {
         'reviewerUserId',
         'approverUserId',
         'currency',
+        'seniorApproverUserId',
+        'seniorApproverMinAmount',
       ];
       for (const field of fieldsToCheck) {
         if (dto[field] !== existing[field as keyof typeof existing]) {
