@@ -60,7 +60,7 @@ const LOCATION_SHEET_MAP: Record<number, string> = {
   11: 'WH Mukono City Budget Details 2',
   13: 'WH NTAWO Budget Detail 2027',
   16: 'WH KIJABIJJO - 2027 ',
-  17: 'WH KITUKUTWE - 2027 Budget Deta',
+  372: 'WH KITUKUTWE - 2027 Budget Deta',
   18: 'WH NABUSUGWE - 2027 ',
   19: 'WH Nakasajja - 2027 Budget Deta',
   20: 'WH NAKWERO - 2027 ',
@@ -75,7 +75,7 @@ const LOCATION_SHEET_MAP: Record<number, string> = {
   34: 'WH Kyetume ',
   36: 'WH Kira - 2027',
   37: '2027 Budget Details - Kulambiro',
-  38: 'WH KYANJA',
+  393: 'WH KYANJA',
   39: 'WHNajjera - 2027 Budget Details',
   40: 'WHBuwambo - 2027 Budget Details',
   42: 'WH Kitikifumba - 2027 Budget De',
@@ -159,6 +159,27 @@ function normalizeUnitType(
 }
 
 /**
+ * Maps capital expenditure item descriptions to their A-codes. The budget
+ * template treats capex as planned spend (budgeting perspective) but uses
+ * asset account codes so purchases can be categorised correctly as assets.
+ * "Equipment" is intentionally broad — the template uses a single generic
+ * line, so A204 (Music Gear & Equipment) is the closest match for a church.
+ */
+const CAPITAL_CODE_MAP: Record<string, string> = {
+  land: 'A201',
+  buildings: 'A202',
+  equipment: 'A204',
+  'computers & data handling': 'A207',
+  'computers and data handling': 'A207',
+  'computers & data handling equip': 'A207',
+  'computers & data handling equipment': 'A207',
+  'furniture & fittings': 'A203',
+  'furniture and fittings': 'A203',
+  'motor vehicles': 'A213',
+  investments: 'A300',
+};
+
+/**
  * Maps the fixed income item descriptions used in WHM budget sheets to their
  * Y-codes in the chart of accounts. Income rows carry no code in col1, so
  * matching by normalised description is the only option.
@@ -220,6 +241,7 @@ function shouldSkipDescription(desc: string): boolean {
 function parseBudgetSheet(ws: ExcelJS.Worksheet): ParsedLineItem[] {
   const items: ParsedLineItem[] = [];
   let currentCode: string | null = null;
+  let inCapitalExpenditure = false;
   let inIncome = false;
   let inExpenditure = false;
   let sortOrder = 0;
@@ -234,8 +256,17 @@ function parseBudgetSheet(ws: ExcelJS.Worksheet): ParsedLineItem[] {
     const col6 = extractNumber(row.getCell(6)); // total cost
     const col7 = extractString(row.getCell(7)); // assumptions
 
+    // Detect CAPITAL EXPENDITURE section header (col1 varies across sheets)
+    if (col2 && col2.toLowerCase().trim() === 'capital expenditure') {
+      inCapitalExpenditure = true;
+      inIncome = false;
+      inExpenditure = false;
+      continue;
+    }
+
     // Detect INCOME section header: blank col1, col2 = "INCOME"
     if (!col1 && col2 && col2.toLowerCase().trim() === 'income') {
+      inCapitalExpenditure = false;
       inIncome = true;
       inExpenditure = false;
       continue;
@@ -243,6 +274,7 @@ function parseBudgetSheet(ws: ExcelJS.Worksheet): ParsedLineItem[] {
 
     // Detect EXPENDITURE section header: blank col1, col2 = "EXPENDITURE"
     if (!col1 && col2 && col2.toLowerCase().trim() === 'expenditure') {
+      inCapitalExpenditure = false;
       inIncome = false;
       inExpenditure = true;
       continue;
@@ -263,7 +295,7 @@ function parseBudgetSheet(ws: ExcelJS.Worksheet): ParsedLineItem[] {
     }
 
     // Skip until we enter a known section
-    if (!inIncome && !inExpenditure) continue;
+    if (!inCapitalExpenditure && !inIncome && !inExpenditure) continue;
 
     // Skip rows with no description
     if (!col2) continue;
@@ -271,7 +303,32 @@ function parseBudgetSheet(ws: ExcelJS.Worksheet): ParsedLineItem[] {
     // Skip section/total/subtotal labels
     if (shouldSkipDescription(col2)) continue;
 
-    if (inIncome) {
+    if (inCapitalExpenditure) {
+      // Capital expenditure rows carry no A-code in col1; map by description.
+      // These are budgeted as spend but use asset codes so actual purchases
+      // can be categorised correctly on the chart of accounts.
+      const aCode = CAPITAL_CODE_MAP[col2.toLowerCase().trim()];
+      if (!aCode) continue; // unknown item (e.g. "Total Assets")
+
+      // Skip section summary rows (Total Assets has only col6 populated)
+      if (col4 === 0 && col5 === 0 && col6 > 0) continue;
+
+      const amount = col6 !== 0 ? col6 : col4 * col5;
+      if (amount === 0) continue;
+
+      items.push({
+        accountCode: aCode,
+        description: col2,
+        unitType: normalizeUnitType(
+          typeof col3 === 'number' || typeof col3 === 'string' ? col3 : null,
+        ),
+        quantity: col4 > 0 ? col4 : null,
+        unitCost: col5 > 0 ? col5 : null,
+        budgetedAmount: amount,
+        assumptions: col7,
+      });
+      sortOrder++;
+    } else if (inIncome) {
       // Income rows carry no account code in col1; map by description.
       const yCode = INCOME_CODE_MAP[col2.toLowerCase().trim()];
       if (!yCode) continue; // unknown description (e.g. "Total Income")
