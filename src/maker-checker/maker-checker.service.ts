@@ -95,10 +95,21 @@ export class MakerCheckerService {
     }
 
     if (toAction === MakerCheckerAction.APPROVED) {
-      if (!actions.has(MakerCheckerAction.REVIEWED)) {
+      const lastSubmitted = [...history]
+        .reverse()
+        .find((h) => h.action === MakerCheckerAction.SUBMITTED);
+      const lastReviewed = [...history]
+        .reverse()
+        .find((h) => h.action === MakerCheckerAction.REVIEWED);
+      if (
+        !lastReviewed ||
+        !lastSubmitted ||
+        lastReviewed.createdAt <= lastSubmitted.createdAt
+      ) {
         return {
           allowed: false,
-          reason: 'Entity must be reviewed before it can be approved.',
+          reason:
+            'Entity must be reviewed after the most recent submission before it can be approved.',
         };
       }
       return { allowed: true };

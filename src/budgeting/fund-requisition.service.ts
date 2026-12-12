@@ -418,6 +418,20 @@ export class FundRequisitionService {
       notes: dto.notes,
     });
 
+    // Refresh surplus in case a prior cycle closed after this requisition was created.
+    // Pass req.id so only cycles from earlier requisitions are considered — prevents
+    // a later-created requisition's surplus from being double-applied here and again
+    // to the next cycle.
+    const latestSurplus = await this.getPreviousSurplus(
+      tenantId,
+      req.groupId,
+      req.id,
+    );
+    if (Number(latestSurplus) !== Number(req.surplusFromPrevious)) {
+      req.surplusFromPrevious = latestSurplus;
+      req.amountDue = Number(req.totalRequested) - latestSurplus;
+    }
+
     req.disbursedFromAccountId = dto.disbursedFromAccountId;
     req.status = RequisitionStatus.DISBURSED;
 
@@ -460,8 +474,13 @@ export class FundRequisitionService {
   private async getPreviousSurplus(
     tenantId: number,
     groupId: number,
+    beforeRequisitionId?: number,
   ): Promise<number> {
-    return this.accountabilityService.getPreviousSurplus(tenantId, groupId);
+    return this.accountabilityService.getPreviousSurplus(
+      tenantId,
+      groupId,
+      beforeRequisitionId,
+    );
   }
 
   private async replaceLineItems(
