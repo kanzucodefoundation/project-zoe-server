@@ -136,7 +136,7 @@ export class BudgetService {
     const groups =
       groupIds.length > 0
         ? await this.groupRepo.find({
-            where: { id: In(groupIds) },
+            where: { id: In(groupIds), tenant: { id: tenantId } },
             select: ['id', 'name'],
           })
         : [];
