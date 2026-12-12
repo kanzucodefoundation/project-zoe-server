@@ -28,6 +28,7 @@ import {
   MakerCheckerAction,
   MakerCheckerEntityType,
 } from '../maker-checker/enums/maker-checker.enum';
+import { MakerCheckerLog } from '../maker-checker/entities/maker-checker-log.entity';
 
 @Injectable()
 export class FundAccountabilityService {
@@ -265,11 +266,10 @@ export class FundAccountabilityService {
     const tenantId = this.tenantContext.requireTenant();
 
     return this.connection.transaction(async (manager) => {
+      // Lock without relations — PostgreSQL rejects FOR UPDATE with LEFT JOIN
       const acc = await manager.findOne(FundAccountability, {
         where: { id, tenant: { id: tenantId } },
         lock: { mode: 'pessimistic_write' },
-        relations: ['lineItems'],
-        order: { lineItems: { sortOrder: 'ASC' } } as any,
       });
       if (!acc) throw new NotFoundException(`Accountability #${id} not found`);
       if (acc.status !== AccountabilityStatus.DRAFT) {
@@ -278,8 +278,13 @@ export class FundAccountabilityService {
         );
       }
 
-      const maxSort = acc.lineItems?.length
-        ? Math.max(...acc.lineItems.map((li) => li.sortOrder))
+      // Load line items separately — parent lock is still held
+      const existingItems = await manager.find(AccountabilityLineItem, {
+        where: { accountability: { id } },
+        order: { sortOrder: 'ASC' },
+      });
+      const maxSort = existingItems.length
+        ? Math.max(...existingItems.map((li) => li.sortOrder))
         : -1;
 
       const li = new AccountabilityLineItem();
@@ -375,19 +380,8 @@ export class FundAccountabilityService {
       );
     }
 
-    await this.makerChecker.recordAction({
-      tenantId,
-      entityType: MakerCheckerEntityType.ACCOUNTABILITY,
-      entityId: id,
-      action: MakerCheckerAction.SUBMITTED,
-      level: 1,
-      performedById: user.id,
-      performedByName: user.name ?? user.username,
-      notes,
-    });
-
-    // Acquire row lock before flipping status so a concurrent addUnplannedLineItem
-    // cannot sneak in between the DRAFT check above and the SUBMITTED write below.
+    // Lock, record the submission log, and flip status atomically so a concurrent
+    // rejected request cannot leave an orphaned SUBMITTED log entry.
     await this.connection.transaction(async (manager) => {
       const locked = await manager.findOne(FundAccountability, {
         where: { id, tenant: { id: tenantId } },
@@ -398,6 +392,18 @@ export class FundAccountabilityService {
           'Only DRAFT accountabilities can be submitted.',
         );
       }
+
+      const logEntry = new MakerCheckerLog();
+      logEntry.tenant = { id: tenantId } as Tenant;
+      logEntry.entityType = MakerCheckerEntityType.ACCOUNTABILITY;
+      logEntry.entityId = id;
+      logEntry.action = MakerCheckerAction.SUBMITTED;
+      logEntry.level = 1;
+      logEntry.performedById = user.id;
+      logEntry.performedByName = user.name ?? user.username;
+      logEntry.notes = notes ?? null;
+      await manager.save(MakerCheckerLog, logEntry);
+
       locked.status = AccountabilityStatus.SUBMITTED;
       await manager.save(FundAccountability, locked);
     });
@@ -600,8 +606,12 @@ export class FundAccountabilityService {
    * linked to a CLOSED requisition for this group. Called by FundRequisitionService
    * when creating a new requisition.
    */
-  async getPreviousSurplus(tenantId: number, groupId: number): Promise<number> {
-    const result = await this.accountabilityRepo
+  async getPreviousSurplus(
+    tenantId: number,
+    groupId: number,
+    beforeRequisitionId?: number,
+  ): Promise<number> {
+    const qb = this.accountabilityRepo
       .createQueryBuilder('acc')
       .innerJoin('fund_requisition', 'req', 'req.id = acc."requisitionId"')
       .where('acc."tenantId" = :tenantId', { tenantId })
@@ -611,9 +621,13 @@ export class FundAccountabilityService {
         approved: AccountabilityStatus.APPROVED,
       })
       .orderBy('req.id', 'DESC')
-      .select('acc."closingBalance"')
-      .getRawOne<{ closingBalance: string }>();
+      .select('acc."closingBalance"');
 
+    if (beforeRequisitionId !== undefined) {
+      qb.andWhere('req.id < :beforeRequisitionId', { beforeRequisitionId });
+    }
+
+    const result = await qb.getRawOne<{ closingBalance: string }>();
     return result ? Number(result.closingBalance) : 0;
   }
 }

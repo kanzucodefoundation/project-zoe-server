@@ -123,6 +123,11 @@ describe('FundAccountabilityService', () => {
               return mockLineItemRepo.findOne(opts);
             return Promise.resolve(null);
           }),
+          find: jest.fn((entity: any, opts: any) => {
+            if (entity === AccountabilityLineItem)
+              return mockLineItemRepo.find(opts);
+            return Promise.resolve([]);
+          }),
           save: jest.fn((entity: any, data: any) => {
             if (entity === FundAccountability)
               return mockAccountabilityRepo.save(data);
@@ -494,6 +499,36 @@ describe('FundAccountabilityService', () => {
         expect.stringContaining('groupId'),
         expect.objectContaining({ groupId: GROUP_ID }),
       );
+    });
+
+    it('adds a req.id < beforeRequisitionId filter when beforeRequisitionId is provided', async () => {
+      const qb = createChainableQb({
+        getRawOne: jest.fn().mockResolvedValue(undefined),
+      });
+      mockAccountabilityRepo.createQueryBuilder.mockReturnValue(qb);
+
+      await service.getPreviousSurplus(TENANT_ID, GROUP_ID, 5);
+
+      expect(qb.andWhere).toHaveBeenCalledWith(
+        expect.stringContaining('beforeRequisitionId'),
+        expect.objectContaining({ beforeRequisitionId: 5 }),
+      );
+    });
+
+    it('omits the req.id filter when beforeRequisitionId is not provided', async () => {
+      const qb = createChainableQb({
+        getRawOne: jest.fn().mockResolvedValue(undefined),
+      });
+      mockAccountabilityRepo.createQueryBuilder.mockReturnValue(qb);
+
+      await service.getPreviousSurplus(TENANT_ID, GROUP_ID);
+
+      const andWhereCalls: string[] = qb.andWhere.mock.calls.map(
+        (c: any[]) => c[0],
+      );
+      expect(
+        andWhereCalls.every((s) => !s.includes('beforeRequisitionId')),
+      ).toBe(true);
     });
   });
 });
