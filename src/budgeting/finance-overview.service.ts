@@ -81,16 +81,6 @@ export class FinanceOverviewService {
       order: { name: 'ASC' },
     });
 
-    const zeroTotals: GroupOverviewTotals = {
-      budget: 0,
-      disbursed: 0,
-      accounted: 0,
-      variance: 0,
-      openAdvances: 0,
-      oldestOpenAdvanceDays: null,
-      pendingMyAction: 0,
-    };
-
     if (children.length === 0) {
       // Leaf node — return requisition detail for this group directly
       const leafRequisitions = await this.requisitionRepo.find({
@@ -98,13 +88,19 @@ export class FinanceOverviewService {
         relations: ['lineItems'],
         order: { fiscalYear: 'DESC', requisitionNumber: 'ASC' },
       });
+      const leafFinancials = await this.computeFinancials(tenantId, [groupId]);
+      const leafTotals: GroupOverviewTotals = {
+        ...leafFinancials,
+        variance: leafFinancials.budget - leafFinancials.disbursed,
+        pendingMyAction: 0,
+      };
       return {
         groupId,
         groupName: group.name,
         isLeaf: true,
         rows: [],
         leafRequisitions,
-        totals: zeroTotals,
+        totals: leafTotals,
       };
     }
 
@@ -171,13 +167,19 @@ export class FinanceOverviewService {
         relations: ['lineItems'],
         order: { fiscalYear: 'DESC', requisitionNumber: 'ASC' },
       });
+      const leafFinancials = await this.computeFinancials(tenantId, [groupId]);
+      const leafTotals: GroupOverviewTotals = {
+        ...leafFinancials,
+        variance: leafFinancials.budget - leafFinancials.disbursed,
+        pendingMyAction: 0,
+      };
       return {
         groupId,
         groupName: group.name,
         isLeaf: true,
         rows: [],
         leafRequisitions,
-        totals: zeroTotals,
+        totals: leafTotals,
       };
     }
 

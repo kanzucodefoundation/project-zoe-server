@@ -1239,7 +1239,12 @@ export class GroupsService {
   ): Promise<{ id: number; name: string }[]> {
     if (!user?.contactId) return [];
 
-    const where: any = { contactId: user.contactId, isActive: true };
+    const tenantId = this.tenantContext.requireTenant();
+    const where: any = {
+      contactId: user.contactId,
+      isActive: true,
+      group: { tenant: { id: tenantId } },
+    };
     if (role) where.role = role;
 
     const memberships = await this.membershipRepository.find({

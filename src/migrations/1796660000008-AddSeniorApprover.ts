@@ -11,7 +11,7 @@ export class AddSeniorApprover1796660000008 implements MigrationInterface {
       'ALTER TABLE "maker_checker_config" ADD COLUMN "seniorApproverMinAmount" numeric(15,2)',
     );
     await queryRunner.query(
-      'ALTER TYPE "public"."maker_checker_action_enum" ADD VALUE \'SENIOR_APPROVED\'',
+      'ALTER TYPE "public"."maker_checker_action_enum" ADD VALUE IF NOT EXISTS \'SENIOR_APPROVED\'',
     );
   }
 

@@ -188,15 +188,23 @@ export class BudgetService {
     user: any,
   ): Promise<Array<{ id: number; name: string }>> {
     const tenantId = this.tenantContext.requireTenant();
-    const allGroupIds = await this.groupPermissions.getUserGroupIds(user);
-    if (allGroupIds.length === 0) return [];
+    const accessibleGroupIds =
+      await this.groupPermissions.getAccessibleGroupIds(user);
+
+    // null means admin — all groups accessible; [] means no access
+    if (accessibleGroupIds !== null && accessibleGroupIds.length === 0)
+      return [];
+
+    const whereClause: any = {
+      tenant: { id: tenantId },
+      category: { purpose: GroupCategoryPurpose.LOCATION },
+    };
+    if (accessibleGroupIds !== null) {
+      whereClause.id = In(accessibleGroupIds);
+    }
 
     const locationGroups = await this.groupRepo.find({
-      where: {
-        id: In(allGroupIds),
-        tenant: { id: tenantId },
-        category: { purpose: GroupCategoryPurpose.LOCATION },
-      },
+      where: whereClause,
       relations: ['category'],
       select: ['id', 'name'],
     });
@@ -270,7 +278,7 @@ export class BudgetService {
     const expenditureTotal = operationalSubtotal + capexSubtotal;
 
     const group = await this.groupRepo.findOne({
-      where: { id: budget.groupId },
+      where: { id: budget.groupId, tenant: { id: tenantId } },
       select: ['id', 'name'],
     });
 

@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Inject,
   Injectable,
   Logger,
@@ -340,6 +341,57 @@ export class FundRequisitionService {
     return this.requisitionRepo.save(req);
   }
 
+  async seniorApprove(
+    id: number,
+    user: any,
+    notes?: string,
+  ): Promise<FundRequisition> {
+    const tenantId = this.tenantContext.requireTenant();
+    const req = await this.findOne(id);
+
+    if (req.status !== RequisitionStatus.APPROVED) {
+      throw new BadRequestException(
+        'Only APPROVED requisitions can receive senior approval.',
+      );
+    }
+
+    const config = await this.makerChecker.getConfig(
+      tenantId,
+      req.groupId,
+      MakerCheckerEntityType.REQUISITION,
+    );
+    if (!config?.seniorApproverUserId) {
+      throw new BadRequestException(
+        'No senior approver is configured for this requisition.',
+      );
+    }
+    if (config.seniorApproverUserId !== user.id) {
+      throw new ForbiddenException(
+        'You are not the configured senior approver for this requisition.',
+      );
+    }
+
+    await this.makerChecker.assertCanAdvance(
+      tenantId,
+      MakerCheckerEntityType.REQUISITION,
+      id,
+      MakerCheckerAction.SENIOR_APPROVED,
+    );
+
+    await this.makerChecker.recordAction({
+      tenantId,
+      entityType: MakerCheckerEntityType.REQUISITION,
+      entityId: id,
+      action: MakerCheckerAction.SENIOR_APPROVED,
+      level: 4,
+      performedById: user.id,
+      performedByName: user.name ?? user.username,
+      notes,
+    });
+
+    return req;
+  }
+
   async reject(
     id: number,
     user: any,
@@ -405,6 +457,7 @@ export class FundRequisitionService {
       MakerCheckerEntityType.REQUISITION,
       id,
       MakerCheckerAction.DISBURSED,
+      { groupId: req.groupId, amount: Number(req.amountDue) },
     );
 
     await this.makerChecker.recordAction({
