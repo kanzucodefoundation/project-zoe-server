@@ -291,11 +291,18 @@ export class FinanceOverviewService {
       },
     });
 
-    const disbursed = requisitions.reduce(
+    // Scope budget comparison to the same fiscal year as the latest approved budget.
+    // Open advances are tracked across all years — an outstanding advance is
+    // outstanding regardless of which year's budget it came from.
+    const inBudgetFiscalYear = requisitions.filter(
+      (r) => latestFiscalYearByGroup.get(r.groupId) === r.fiscalYear,
+    );
+
+    const disbursed = inBudgetFiscalYear.reduce(
       (sum, r) => sum + Number(r.amountDue),
       0,
     );
-    const accounted = requisitions
+    const accounted = inBudgetFiscalYear
       .filter((r) => r.status === RequisitionStatus.CLOSED)
       .reduce((sum, r) => sum + Number(r.amountDue), 0);
 
