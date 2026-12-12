@@ -12,7 +12,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { CsvParser } from 'nest-csv-parser';
+import { parse as parseCsv } from 'csv-parse/sync';
 import { ContactsService } from '../contacts.service';
 import { Express } from 'express';
 import { Repository, Connection } from 'typeorm';
@@ -33,19 +33,63 @@ import { generateRandomPassword } from 'src/utils/stringHelpers';
 import { TenantContextInterceptor } from 'src/interceptors/tenant-context.interceptor';
 import { ServiceRecordingService } from 'src/service-recording/service-recording.service';
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const Duplex = require('stream').Duplex; // core NodeJS API
-function bufferToStream(buffer) {
-  const stream = new Duplex();
-  stream.push(buffer);
-  stream.push(null);
-  return stream;
-}
-
 class Entity {
   name: string;
   phone: string;
   email: string;
+}
+
+// parseContact()/getValueByKeys() already resolves firstName/lastName/email/phone/
+// dateOfBirth/gender headers case- and whitespace-insensitively. country, district,
+// and groupId are read directly off the raw row (see uploadFile/uploadGroupLeaders
+// below) and bypass that resolution, so we normalize headers here to keep those
+// direct reads working with human-readable CSV columns (e.g. "Country", "District").
+const CONTACT_HEADER_ALIASES: Record<string, string> = {
+  firstname: 'firstName',
+  lastname: 'lastName',
+  email: 'email',
+  phone: 'phone',
+  dateofbirth: 'dateOfBirth',
+  gender: 'gender',
+  district: 'district',
+  country: 'country',
+  address: 'address',
+  groupid: 'groupId',
+};
+
+const CANONICAL_CONTACT_KEYS = new Set(Object.values(CONTACT_HEADER_ALIASES));
+
+export class DuplicateContactHeaderError extends Error {
+  constructor(public readonly field: string) {
+    super(`Duplicate column for "${field}" found in CSV headers.`);
+  }
+}
+
+// Wraps normalizeContactHeader with per-parse duplicate detection: if two
+// input headers resolve to the same canonical field (e.g. "Email" and
+// "email", or "Group ID" and "groupId"), csv-parse would otherwise silently
+// keep only the last column's values. Reject the file instead. Unrecognized
+// headers are passed through unchanged and are never treated as duplicates.
+export function mapContactHeaders(headers: string[]): string[] {
+  const seenCanonical = new Set<string>();
+  return headers.map((header) => {
+    const mapped = normalizeContactHeader(header);
+    if (CANONICAL_CONTACT_KEYS.has(mapped)) {
+      if (seenCanonical.has(mapped)) {
+        throw new DuplicateContactHeaderError(mapped);
+      }
+      seenCanonical.add(mapped);
+    }
+    return mapped;
+  });
+}
+
+function normalizeContactHeader(header: string): string {
+  const key = header
+    .replace(/^\uFEFF/, '')
+    .replace(/[\s_-]/g, '')
+    .toLowerCase();
+  return CONTACT_HEADER_ALIASES[key] ?? header;
 }
 
 @UseInterceptors(SentryInterceptor, TenantContextInterceptor)
@@ -58,7 +102,6 @@ export class ContactImportController {
   constructor(
     @Inject('CONNECTION') connection: Connection,
     private readonly service: ContactsService,
-    private readonly csvParser: CsvParser,
     private readonly groupMembershipService: GroupsMembershipService,
     private readonly groupsService: GroupsService,
     private readonly usersService: UsersService,
@@ -85,23 +128,23 @@ export class ContactImportController {
         req.tenantId,
       );
 
-    let parsedData: any;
+    let list: any[];
     try {
-      parsedData = await this.csvParser.parse(
-        bufferToStream(file.buffer),
-        Entity,
-        null,
-        null,
-        { strict: true, separator: ',' },
-      );
+      list = parseCsv(file.buffer, {
+        columns: mapContactHeaders,
+        skip_empty_lines: true,
+        delimiter: ',',
+        relax_column_count: false,
+      }) as any[];
     } catch (parseErr) {
+      if (parseErr instanceof DuplicateContactHeaderError) {
+        throw new BadRequestException({ message: parseErr.message });
+      }
       throw new BadRequestException({
         message:
           'The CSV file could not be parsed. Please ensure every row has a value for each column and that the file uses comma-separated format.',
       });
     }
-
-    const { list } = parsedData;
     const created = [];
     const notCreated = [];
     const errors: string[] = [];
@@ -136,6 +179,7 @@ export class ContactImportController {
           const groupData = await this.groupsService.findOne(
             effectiveGroupId,
             false,
+            req.user,
           );
           if (!groupData) {
             throw new BadRequestException({
@@ -185,15 +229,32 @@ export class ContactImportController {
 
   @Post('groupLeaders')
   @UseInterceptors(FileInterceptor('file'))
-  async uploadGroupLeaders(@UploadedFile() file: Express.Multer.File) {
-    const parsedData = await this.csvParser.parse(
-      bufferToStream(file.buffer),
-      Entity,
-      null,
-      null,
-      { strict: true, separator: ',' },
-    );
-    const { list } = parsedData;
+  async uploadGroupLeaders(
+    @UploadedFile() file: Express.Multer.File,
+    @Req() req: any,
+  ) {
+    if (!file) {
+      throw new BadRequestException({ message: 'No file was uploaded.' });
+    }
+
+    let list: any[];
+    try {
+      list = parseCsv(file.buffer, {
+        columns: mapContactHeaders,
+        skip_empty_lines: true,
+        delimiter: ',',
+        relax_column_count: false,
+      }) as any[];
+    } catch (parseErr) {
+      if (parseErr instanceof DuplicateContactHeaderError) {
+        throw new BadRequestException({ message: parseErr.message });
+      }
+      throw new BadRequestException({
+        message:
+          'The CSV file could not be parsed. Please ensure every row has a value for each column and that the file uses comma-separated format.',
+      });
+    }
+
     const created = [];
     const notCreated = [];
     for (const [index, uploadedContact] of list.entries()) {
@@ -213,6 +274,7 @@ export class ContactImportController {
             groupData = await this.groupsService.findOne(
               uploadedContact.groupId,
               false,
+              req.user,
             );
             if (!groupData) {
               throw new BadRequestException({

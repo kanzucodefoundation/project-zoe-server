@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
@@ -10,7 +11,9 @@ import { TaskComment } from './entities/task-comment.entity';
 import { TaskAttachment } from './entities/task-attachment.entity';
 import GroupMembership from '../groups/entities/groupMembership.entity';
 import Group from '../groups/entities/group.entity';
+import { GroupPermissionsService } from '../groups/services/group-permissions.service';
 import { TenantContext } from '../shared/tenant/tenant-context';
+import { TenantAwareRepository } from '../shared/repository/tenant-aware.repository';
 import { ContactActivityService } from '../crm/contact-activity.service';
 import { CreateTaskDto } from './dto/create-task.dto';
 import { UpdateTaskStatusDto } from './dto/update-task-status.dto';
@@ -19,6 +22,8 @@ import { CLOSED_STATUSES, TaskStatus } from './enums/task-status.enum';
 import { TaskType } from './enums/task-type.enum';
 import { ContactActivityType } from '../crm/enums/contact-activity-type.enum';
 import { GroupCategoryPurpose } from '../groups/enums/groups';
+import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationType } from '../notifications/entities/notification.entity';
 
 const TASK_SUMMARY_RELATIONS = [
   'contact',
@@ -68,19 +73,25 @@ export class TasksService {
   private readonly commentRepository: Repository<TaskComment>;
   private readonly attachmentRepository: Repository<TaskAttachment>;
   private readonly membershipRepository: Repository<GroupMembership>;
-  private readonly groupRepository: Repository<Group>;
+  private readonly groupRepository: TenantAwareRepository<Group>;
 
   constructor(
     @Inject('CONNECTION') connection: Connection,
     private readonly tenantContext: TenantContext,
     private readonly contactActivityService: ContactActivityService,
+    private readonly groupPermissionsService: GroupPermissionsService,
+    private readonly notificationsService: NotificationsService,
   ) {
     this.connection = connection;
     this.taskRepository = connection.getRepository(Task);
     this.commentRepository = connection.getRepository(TaskComment);
     this.attachmentRepository = connection.getRepository(TaskAttachment);
     this.membershipRepository = connection.getRepository(GroupMembership);
-    this.groupRepository = connection.getRepository(Group);
+    this.groupRepository = new TenantAwareRepository(
+      Group,
+      connection.manager,
+      tenantContext,
+    );
   }
 
   async create(createdById: number, dto: CreateTaskDto): Promise<Task> {
@@ -109,7 +120,22 @@ export class TasksService {
       referenceTable: 'task',
       referenceId: saved.id,
     });
-
+    // tasks.service.ts — inside create()
+    if (dto.assignedToId) {
+      try {
+        await this.notificationsService.create({
+          userId: dto.assignedToId,
+          type: NotificationType.TASK_ASSIGNED,
+          title: 'New task assigned',
+          body: `You've been assigned a ${dto.type} task`,
+          link: '/tasks/mine',
+        });
+      } catch (err) {
+        // Don't let a notification failure break task creation
+        console.error('Failed to send task-assigned notification:', err);
+      }
+    }
+    
     return this.findTaskWithRelations(saved.id, tenantId);
   }
 
@@ -122,8 +148,27 @@ export class TasksService {
       assignedToId?: number | 'unassigned';
       locationGroupIds?: number[];
     } = {},
+    user: any,
   ): Promise<TaskListPayload> {
     const tenantId = this.tenantContext.requireTenant();
+
+    const accessibleLocationGroupIds =
+      await this.resolveAccessibleLocationGroupIds(user);
+    if (accessibleLocationGroupIds !== null) {
+      const requestedLocationGroupIds = filters.locationGroupIds?.length
+        ? new Set(filters.locationGroupIds)
+        : null;
+      const effectiveLocationGroupIds = requestedLocationGroupIds
+        ? accessibleLocationGroupIds.filter((id) =>
+            requestedLocationGroupIds.has(id),
+          )
+        : accessibleLocationGroupIds;
+
+      if (effectiveLocationGroupIds.length === 0) {
+        return { data: [], groups: [], total: 0 };
+      }
+      filters = { ...filters, locationGroupIds: effectiveLocationGroupIds };
+    }
 
     const qb = this.taskRepository
       .createQueryBuilder('task')
@@ -226,8 +271,9 @@ export class TasksService {
     };
   }
 
-  async findAllForContact(contactId: number): Promise<Task[]> {
+  async findAllForContact(contactId: number, user: any): Promise<TaskWithLocationGroup[]> {
     const tenantId = this.tenantContext.requireTenant();
+    await this.assertContactLocationAccess(contactId, user);
     const tasks = await this.taskRepository.find({
       where: {
         tenant: { id: tenantId },
@@ -236,16 +282,24 @@ export class TasksService {
       relations: [...TASK_DETAIL_RELATIONS],
       order: { createdAt: 'DESC' },
     });
-
-    tasks.forEach((task) => {
+    const tasksWithLocationGroups = await this.attachLocationGroups(tasks, tenantId);
+    tasksWithLocationGroups.forEach((task) => {
       this.sanitizeTaskUsers(task);
       this.attachContactAddress(task);
     });
-    return tasks;
+    return tasksWithLocationGroups;
   }
 
-  async findOne(taskId: number): Promise<Task> {
+  async findOne(taskId: number, user: any): Promise<TaskWithLocationGroup> {
     const tenantId = this.tenantContext.requireTenant();
+    const task = await this.taskRepository.findOne({
+      where: { id: taskId, tenant: { id: tenantId } },
+      relations: ['contact'],
+    });
+    if (!task) {
+      throw new NotFoundException(`Task ${taskId} not found`);
+    }
+    await this.assertContactLocationAccess(task.contact.id, user);
     return this.findTaskWithRelations(taskId, tenantId);
   }
 
@@ -256,8 +310,10 @@ export class TasksService {
     const tenantId = this.tenantContext.requireTenant();
     const task = await this.taskRepository.findOne({
       where: { id: taskId, tenant: { id: tenantId } },
+      relations: ['assignedTo'],
     });
     if (!task) throw new NotFoundException(`Task ${taskId} not found`);
+    const previousAssignedToId = task.assignedTo?.id ?? null;
 
     if (dto.title !== undefined) task.title = dto.title;
     if (dto.assignedToId !== undefined) {
@@ -270,6 +326,28 @@ export class TasksService {
     }
 
     await this.taskRepository.save(task);
+
+    // Notify only when the assignment actually changed to a new assignee
+    // (mirrors the notification sent in create()/reassign()); clearing an
+    // assignment (assignedToId === null) has no one to notify.
+    const assignmentChanged =
+      dto.assignedToId !== undefined &&
+      dto.assignedToId !== null &&
+      dto.assignedToId !== previousAssignedToId;
+    if (assignmentChanged) {
+      try {
+        await this.notificationsService.create({
+          userId: dto.assignedToId,
+          type: NotificationType.TASK_ASSIGNED,
+          title: 'New task assigned',
+          body: `You've been assigned a ${task.type} task`,
+          link: '/tasks/mine',
+        });
+      } catch (err) {
+        console.error('Failed to send task-assigned notification:', err);
+      }
+    }
+
     return this.findTaskWithRelations(taskId, tenantId);
   }
 
@@ -446,7 +524,7 @@ export class TasksService {
   private async findTaskWithRelations(
     taskId: number,
     tenantId: number,
-  ): Promise<Task> {
+  ): Promise<TaskWithLocationGroup> {
     const task = await this.taskRepository.findOne({
       where: { id: taskId, tenant: { id: tenantId } },
       relations: [...TASK_DETAIL_RELATIONS],
@@ -456,9 +534,14 @@ export class TasksService {
       throw new NotFoundException(`Task ${taskId} not found`);
     }
 
-    this.sanitizeTaskUsers(task);
-    this.attachContactAddress(task);
-    return task;
+    const [taskWithLocationGroup] = await this.attachLocationGroups(
+      [task],
+      tenantId,
+    );
+
+    this.sanitizeTaskUsers(taskWithLocationGroup);
+    this.attachContactAddress(taskWithLocationGroup);
+    return taskWithLocationGroup;
   }
 
   private sanitizeTaskUsers(task: Task): void {
@@ -486,6 +569,66 @@ export class TasksService {
     if (!contact) return;
     contact.address = contact.addresses?.[0]?.freeForm ?? null;
     delete contact.addresses;
+  }
+
+  // Returns the location-purpose group ids the user may view tasks for, or
+  // null when the user is unrestricted (admin) and should see every location.
+  // A leader's accessible groups already expand to include all descendants
+  // (see GroupPermissionsService.getUserGroupIds), so a leader of a
+  // structure group above location (FOB/region/network/movement) naturally
+  // resolves to every location beneath it, while a location leader resolves
+  // to just their own location.
+  private async resolveAccessibleLocationGroupIds(
+    user: any,
+  ): Promise<number[] | null> {
+    const accessibleGroupIds =
+      await this.groupPermissionsService.getAccessibleGroupIds(user);
+    if (accessibleGroupIds === null) {
+      return null;
+    }
+    if (accessibleGroupIds.length === 0) {
+      return [];
+    }
+
+    const tenantId = this.tenantContext.requireTenant();
+    const locationGroups = await this.groupRepository
+      .createQueryBuilder('group')
+      .innerJoin('group.category', 'category')
+      .where('group.id IN (:...groupIds)', { groupIds: accessibleGroupIds })
+      .andWhere('group.tenantId = :tenantId', { tenantId })
+      .andWhere('category.purpose = :purpose', {
+        purpose: GroupCategoryPurpose.LOCATION,
+      })
+      .select(['group.id'])
+      .getMany();
+
+    return locationGroups.map((group) => group.id);
+  }
+
+  private async assertContactLocationAccess(
+    contactId: number,
+    user: any,
+  ): Promise<void> {
+    const accessibleLocationGroupIds =
+      await this.resolveAccessibleLocationGroupIds(user);
+    if (accessibleLocationGroupIds === null) {
+      return;
+    }
+
+    const hasAccess = accessibleLocationGroupIds.length
+      ? await this.membershipRepository
+          .createQueryBuilder('gm')
+          .where('gm.contactId = :contactId', { contactId })
+          .andWhere('gm.groupId IN (:...groupIds)', {
+            groupIds: accessibleLocationGroupIds,
+          })
+          .andWhere('gm.isActive = true')
+          .getCount()
+      : 0;
+
+    if (!hasAccess) {
+      throw new ForbiddenException('You do not have access to this task');
+    }
   }
 
   private async attachLocationGroups(
@@ -721,6 +864,18 @@ export class TasksService {
       referenceTable: 'task',
       referenceId: task.id,
     });
+    // tasks.service.ts — inside reassign(), same pattern
+    try {
+      await this.notificationsService.create({
+        userId: assignedToId,
+        type: NotificationType.TASK_ASSIGNED,
+        title: 'New task assigned',
+        body: `You've been assigned a ${task.type} task`,
+        link: '/tasks/mine',
+      });
+    } catch (err) {
+      console.error('Failed to send task-assigned notification:', err);
+    }
 
     return this.findTaskWithRelations(saved.id, tenantId);
   }

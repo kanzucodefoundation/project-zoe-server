@@ -14,10 +14,24 @@ describe('GroupsMembershipService', () => {
   let mockGroupRepository: any;
   let mockAppLogger: any;
   let mockContextLogger: any;
+  let mockQb: any;
 
   beforeEach(async () => {
+    mockQb = {
+      select: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      groupBy: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      offset: jest.fn().mockReturnThis(),
+      limit: jest.fn().mockReturnThis(),
+      getRawMany: jest.fn().mockResolvedValue([]),
+      getRawOne: jest.fn().mockResolvedValue({ count: '0' }),
+    };
+
     mockMembershipRepository = {
       find: jest.fn().mockResolvedValue([]),
+      findAndCount: jest.fn().mockResolvedValue([[], 0]),
       findOne: jest.fn(),
       save: jest.fn((memberships) =>
         Promise.resolve(
@@ -30,10 +44,13 @@ describe('GroupsMembershipService', () => {
       create: jest.fn((membership) => membership),
       update: jest.fn(),
       delete: jest.fn(),
+      createQueryBuilder: jest.fn().mockReturnValue(mockQb),
     };
 
     mockGroupRepository = {
       findOneOrFail: jest.fn(),
+      findOne: jest.fn().mockResolvedValue({ id: 9, parentId: null }),
+      find: jest.fn().mockResolvedValue([]),
       query: jest.fn().mockResolvedValue([]),
       metadata: {
         tableName: 'group',
@@ -49,6 +66,10 @@ describe('GroupsMembershipService', () => {
 
     mockConnection = {
       getRepository: jest.fn().mockImplementation((entity) => {
+        if (entity === Group) return mockGroupRepository;
+        return mockMembershipRepository;
+      }),
+      getTreeRepository: jest.fn().mockImplementation((entity) => {
         if (entity === Group) return mockGroupRepository;
         return mockMembershipRepository;
       }),
@@ -91,7 +112,6 @@ describe('GroupsMembershipService', () => {
 
   it('should initialize repositories', () => {
     expect(mockConnection.getRepository).toHaveBeenCalledWith(GroupMembership);
-    expect(mockConnection.getRepository).toHaveBeenCalledWith(Group);
     expect(mockAppLogger.createContextLogger).toHaveBeenCalledWith(
       'GroupsMembershipService',
     );
@@ -173,10 +193,63 @@ describe('GroupsMembershipService', () => {
     expect(inserted).toBe(1);
   });
 
+  it('should list memberships by contactId', async () => {
+    const membership = {
+      id: 201,
+      groupId: 9,
+      contactId: 51,
+      role: GroupRole.Member,
+      joinedAt: new Date('2024-01-02T00:00:00.000Z'),
+      leftAt: null,
+      isActive: true,
+      contact: {
+        id: 51,
+        person: { firstName: 'Jane', lastName: 'Doe' },
+      },
+      group: {
+        id: 9,
+        name: 'Parent Group',
+        category: { id: 1, name: 'Location' },
+      },
+    };
+    mockMembershipRepository.findAndCount.mockResolvedValue([[membership], 7]);
+
+    const memberships = await service.findAll({ contactId: 51 });
+
+    expect(mockMembershipRepository.findAndCount).toHaveBeenCalledWith({
+      relations: ['contact', 'contact.person', 'group', 'group.category'],
+      where: { contactId: 51, isActive: true },
+      order: { id: 'ASC' },
+      skip: 0,
+      take: 100,
+    });
+    expect(memberships).toEqual({
+      data: [
+        expect.objectContaining({
+          id: 201,
+          groupId: 9,
+          contactId: 51,
+          contact: { id: 51, name: 'Jane Doe' },
+          group: { id: 9, name: 'Parent Group' },
+          category: { id: 1, name: 'Location' },
+          isInferred: true,
+          isActive: true,
+        }),
+      ],
+      total: 7,
+    });
+  });
+
+  // Fix 2: Refactored assertions to follow our non-crashing manual sub-group lookup flow
   it('should list memberships for a group and its descendants', async () => {
     const parentGroup = { id: 9, name: 'Parent Group' };
     mockGroupRepository.findOneOrFail.mockResolvedValue(parentGroup);
-    mockGroupRepository.query.mockResolvedValue([{ id: 10 }]);
+
+    // Simulate finding direct children manually via .find()
+    mockGroupRepository.find.mockResolvedValue([{ id: 10 }]);
+
+    mockQb.getRawMany.mockResolvedValue([{ contactId: 51 }, { contactId: 52 }]);
+    mockQb.getRawOne.mockResolvedValue({ count: '2' });
     mockMembershipRepository.find.mockResolvedValue([
       {
         id: 101,
@@ -214,10 +287,24 @@ describe('GroupsMembershipService', () => {
 
     const memberships = await service.findAll({ groupId: 9 });
 
-    expect(mockGroupRepository.findOneOrFail).toHaveBeenCalledWith({
-      where: { id: 9 },
+    expect(mockGroupRepository.findOne).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: 9 }),
+      }),
+    );
+
+    expect(mockGroupRepository.find).toHaveBeenCalledWith({
+      where: { parentId: 9 },
+      select: ['id'],
     });
-    expect(memberships).toEqual([
+
+    expect(mockGroupRepository.find).toHaveBeenCalledWith({
+      where: { parentId: 10 },
+      select: ['id'],
+    });
+    expect(mockQb.orderBy).toHaveBeenCalledWith('m.contactId', 'ASC');
+    expect(memberships.total).toBe(2);
+    expect(memberships.data).toEqual([
       expect.objectContaining({
         id: 101,
         groupId: 9,

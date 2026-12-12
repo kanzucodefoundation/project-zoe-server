@@ -1,0 +1,177 @@
+import { Test, TestingModule } from '@nestjs/testing';
+import { BadRequestException } from '@nestjs/common';
+import { Connection } from 'typeorm';
+import { BudgetService } from './budget.service';
+import { Budget } from './entities/budget.entity';
+import { BudgetLineItem } from './entities/budget-line-item.entity';
+import { BudgetStatus } from './enums/budget.enum';
+import { TenantContext } from '../shared/tenant/tenant-context';
+import { AuditLogService } from '../audit/audit.service';
+import { MakerCheckerService } from '../maker-checker/maker-checker.service';
+
+const TENANT_ID = 1;
+const GROUP_ID = 10;
+const BUDGET_ID = 5;
+
+const mockUser = { id: 1, name: 'Test User' };
+
+function makeBudget(
+  status: BudgetStatus,
+  overrides: Partial<Budget> = {},
+): any {
+  return {
+    id: BUDGET_ID,
+    groupId: GROUP_ID,
+    fiscalYear: 2026,
+    fiscalYearStartMonth: 1,
+    currency: 'UGX',
+    status,
+    lineItems: [],
+    ...overrides,
+  };
+}
+
+describe('BudgetService', () => {
+  let service: BudgetService;
+  let mockBudgetRepo: any;
+
+  beforeEach(async () => {
+    mockBudgetRepo = {
+      findOne: jest.fn(),
+      find: jest.fn().mockResolvedValue([]),
+      save: jest.fn((entity: any) =>
+        Promise.resolve({ ...entity, id: BUDGET_ID }),
+      ),
+      createQueryBuilder: jest.fn(),
+    };
+
+    const mockConnection: Partial<Connection> = {
+      getRepository: jest.fn((entity: any) => {
+        if (entity === Budget) return mockBudgetRepo;
+        if (entity === BudgetLineItem)
+          return { find: jest.fn().mockResolvedValue([]), save: jest.fn() };
+        throw new Error(`Unexpected entity: ${entity}`);
+      }) as any,
+    };
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        BudgetService,
+        { provide: 'CONNECTION', useValue: mockConnection },
+        {
+          provide: TenantContext,
+          useValue: { requireTenant: jest.fn().mockReturnValue(TENANT_ID) },
+        },
+        {
+          provide: AuditLogService,
+          useValue: { record: jest.fn().mockResolvedValue(undefined) },
+        },
+        {
+          provide: MakerCheckerService,
+          useValue: {
+            recordAction: jest.fn().mockResolvedValue({}),
+            assertCanAdvance: jest.fn().mockResolvedValue(undefined),
+          },
+        },
+      ],
+    }).compile();
+
+    service = module.get<BudgetService>(BudgetService);
+  });
+
+  // ─── approve() ───────────────────────────────────────────────────────────
+
+  describe('approve()', () => {
+    it('throws BadRequestException when a budget is not SUBMITTED', async () => {
+      mockBudgetRepo.findOne.mockResolvedValue(makeBudget(BudgetStatus.DRAFT));
+
+      await expect(service.approve(BUDGET_ID, mockUser)).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+
+    it('throws BadRequestException when another APPROVED budget already exists for the same location and fiscal year', async () => {
+      const submittedBudget = makeBudget(BudgetStatus.SUBMITTED);
+      const existingApproved = makeBudget(BudgetStatus.APPROVED, { id: 99 });
+
+      // First findOne: load the budget being approved
+      // Second findOne: conflict check finds an existing APPROVED budget
+      mockBudgetRepo.findOne
+        .mockResolvedValueOnce(submittedBudget)
+        .mockResolvedValueOnce(existingApproved);
+
+      await expect(service.approve(BUDGET_ID, mockUser)).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+
+    it('approves the budget when no conflicting APPROVED budget exists', async () => {
+      const submittedBudget = makeBudget(BudgetStatus.SUBMITTED);
+
+      mockBudgetRepo.findOne
+        .mockResolvedValueOnce(submittedBudget)
+        .mockResolvedValueOnce(null); // no conflict
+
+      await service.approve(BUDGET_ID, mockUser);
+
+      expect(mockBudgetRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ status: BudgetStatus.APPROVED }),
+      );
+    });
+
+    it('error message from conflict includes the conflicting budget id', async () => {
+      const submittedBudget = makeBudget(BudgetStatus.SUBMITTED);
+      const existingApproved = makeBudget(BudgetStatus.APPROVED, { id: 99 });
+
+      mockBudgetRepo.findOne
+        .mockResolvedValueOnce(submittedBudget)
+        .mockResolvedValueOnce(existingApproved);
+
+      await expect(service.approve(BUDGET_ID, mockUser)).rejects.toThrow(
+        /Budget #99/,
+      );
+    });
+  });
+
+  // ─── close() ─────────────────────────────────────────────────────────────
+
+  describe('close()', () => {
+    it('closes an APPROVED budget', async () => {
+      mockBudgetRepo.findOne.mockResolvedValue(
+        makeBudget(BudgetStatus.APPROVED),
+      );
+
+      await service.close(BUDGET_ID, mockUser);
+
+      expect(mockBudgetRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ status: BudgetStatus.CLOSED }),
+      );
+    });
+
+    it('throws BadRequestException for a DRAFT budget', async () => {
+      mockBudgetRepo.findOne.mockResolvedValue(makeBudget(BudgetStatus.DRAFT));
+
+      await expect(service.close(BUDGET_ID, mockUser)).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+
+    it('throws BadRequestException for a SUBMITTED budget', async () => {
+      mockBudgetRepo.findOne.mockResolvedValue(
+        makeBudget(BudgetStatus.SUBMITTED),
+      );
+
+      await expect(service.close(BUDGET_ID, mockUser)).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+
+    it('throws BadRequestException for an already CLOSED budget', async () => {
+      mockBudgetRepo.findOne.mockResolvedValue(makeBudget(BudgetStatus.CLOSED));
+
+      await expect(service.close(BUDGET_ID, mockUser)).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+  });
+});

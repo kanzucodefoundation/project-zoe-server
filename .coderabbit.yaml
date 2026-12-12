@@ -1,0 +1,32 @@
+# CodeRabbit configuration — https://docs.coderabbit.ai/reference/configuration
+# Note: this file overrides any settings made in the CodeRabbit web UI.
+language: en-US
+reviews:
+  request_changes_workflow: false
+  auto_review:
+    enabled: true
+    # CodeRabbit always auto-reviews PRs targeting the default branch (master);
+    # base_branches only ADDS branches — it cannot exclude master. So release
+    # PRs (develop -> master) may get a redundant auto-review; the
+    # pr-review-merge skill does not require it (gate waived for release PRs).
+    base_branches:
+      - develop
+  path_instructions:
+    - path: "src/**/*.ts"
+      instructions: |
+        This is a row-level multi-tenant application. Queries against
+        tenant-owned data must be tenant-scoped: either through
+        TenantAwareRepository or an explicit tenantId filter (TenantContext).
+        Flag any new query that could return another tenant's rows as a
+        critical issue. Intentionally global or cross-tenant queries (Tenant
+        lookups, seeding, platform administration) are acceptable only when a
+        comment documents why.
+    - path: "src/attendance/**"
+      instructions: |
+        ServiceInstance and FellowshipInstance are for individual check-ins only.
+        Flag any change that adds aggregate/reporting fields to them — aggregate
+        data belongs in the Report/ReportSubmission system.
+    - path: "src/migrations/**"
+      instructions: |
+        Migrations auto-run against staging and production on deploy. Scrutinize
+        for irreversible operations, missing down() logic, and data loss.

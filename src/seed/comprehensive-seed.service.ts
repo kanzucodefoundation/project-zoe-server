@@ -20,6 +20,8 @@ import { ReportField } from 'src/reports/entities/report.field.entity';
 import { ReportSubmission } from 'src/reports/entities/report.submission.entity';
 import { ReportSubmissionData } from 'src/reports/entities/report.submission.data.entity';
 import { Tenant } from 'src/tenants/entities/tenant.entity';
+import { ChartOfAccount } from 'src/chart-of-accounts/entities/chart-of-account.entity';
+import { WHM_CHART_OF_ACCOUNTS } from './data/whm-coa';
 
 // Import enums
 import { ContactCategory } from 'src/crm/enums/contactCategory';
@@ -66,6 +68,7 @@ export class ComprehensiveSeedService {
   private reportSubmissionRepository: Repository<ReportSubmission>;
   private reportSubmissionDataRepository: Repository<ReportSubmissionData>;
   private tenantRepository: Repository<Tenant>;
+  private chartOfAccountRepository: Repository<ChartOfAccount>;
 
   constructor(@InjectConnection() private connection: Connection) {
     // Repositories will be initialized in initializeRepositories method
@@ -93,6 +96,8 @@ export class ComprehensiveSeedService {
     this.reportSubmissionDataRepository =
       this.connection.getRepository(ReportSubmissionData);
     this.tenantRepository = this.connection.getRepository(Tenant);
+    this.chartOfAccountRepository =
+      this.connection.getRepository(ChartOfAccount);
   }
 
   async seedAll(): Promise<void> {
@@ -818,5 +823,41 @@ export class ComprehensiveSeedService {
     );
 
     Logger.log('✅ All data cleared');
+  }
+
+  async seedWhmChartOfAccounts(tenantId: number): Promise<void> {
+    this.initializeRepositories();
+    Logger.log(
+      `[COA seed] Seeding WHM chart of accounts for tenant ${tenantId}`,
+    );
+
+    let created = 0;
+    let skipped = 0;
+
+    for (const entry of WHM_CHART_OF_ACCOUNTS) {
+      const existing = await this.chartOfAccountRepository.findOne({
+        where: { tenant: { id: tenantId }, code: entry.code },
+      });
+
+      if (existing) {
+        skipped++;
+        continue;
+      }
+
+      const account = new ChartOfAccount();
+      account.tenant = { id: tenantId } as Tenant;
+      account.code = entry.code;
+      account.name = entry.name;
+      account.type = entry.type;
+      account.parentCode = entry.parentCode;
+      account.isActive = true;
+
+      await this.chartOfAccountRepository.save(account);
+      created++;
+    }
+
+    Logger.log(
+      `[COA seed] Done — created ${created}, skipped ${skipped} existing`,
+    );
   }
 }

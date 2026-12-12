@@ -1,6 +1,7 @@
 import {
   Column,
   Entity,
+  Index,
   JoinColumn,
   ManyToOne,
   PrimaryGeneratedColumn,
@@ -14,6 +15,7 @@ import Contact from '../../crm/entities/contact.entity';
 
 @Entity()
 @Unique(['contactId', 'groupId'])
+@Index(['groupId', 'isActive', 'contactId'])
 export default class GroupMembership {
   @PrimaryGeneratedColumn()
   id: number;
@@ -42,7 +44,7 @@ export default class GroupMembership {
   joinedAt: Date;
 
   @Column({ type: 'timestamp', nullable: true })
-  leftAt?: Date;
+  leftAt?: Date | null;
 
   @Column({ default: true })
   isActive: boolean;

@@ -5,7 +5,7 @@ import {
   HttpStatus,
   BadRequestException,
 } from '@nestjs/common';
-import { Connection, Repository, In, Not, Between } from 'typeorm';
+import { Connection, Repository, In, Not } from 'typeorm';
 import { UserDto } from 'src/auth/dto/user.dto';
 import { Report } from './entities/report.entity';
 import { ReportSubmission } from './entities/report.submission.entity';
@@ -33,6 +33,7 @@ import { GroupTreeService } from 'src/groups/services/group-tree.service';
 import { ReportField } from './entities/report.field.entity';
 import { ReportSubmissionData } from './entities/report.submission.data.entity';
 import { GroupCategoryNames } from 'src/groups/enums/groups';
+import { GroupCategoryPurpose } from 'src/groups/enums/groups';
 import GroupMembership from 'src/groups/entities/groupMembership.entity';
 import { GroupRole } from 'src/groups/enums/groupRole';
 import { ReportStatus } from './enums/report.enum';
@@ -42,6 +43,23 @@ import { Tenant } from '../tenants/entities/tenant.entity';
 import { FellowshipAttendanceService } from '../attendance/services/fellowship-attendance.service';
 import Contact from 'src/crm/entities/contact.entity';
 import { getPersonFullName } from 'src/crm/crm.helpers';
+import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationType } from '../notifications/entities/notification.entity';
+
+export interface McComplianceGroupStatus {
+  groupId: number;
+  groupName: string;
+  leaderName: string;
+  weeksInRange: number;
+  weeksMissed: number;
+  missedWeeks: string[];
+  missingCurrentWeek: boolean;
+}
+
+export interface McComplianceResponse {
+  weekStarts: string[];
+  groups: McComplianceGroupStatus[];
+}
 
 @Injectable()
 export class ReportsService {
@@ -53,7 +71,26 @@ export class ReportsService {
   private readonly groupMembershipRepo: Repository<GroupMembership>;
   private readonly treeRepository: TreeRepository<Group>;
   private readonly contactRepository: Repository<Contact>;
+  private readonly connection: Connection;
   private readonly logger: ContextLogger;
+  private static readonly MCA_REPORT_NAME = 'MC Attendance Report';
+  private static readonly MCA_FIELD_LABEL = 'How many attended MC?';
+  private static readonly COMPLIANCE_MAX_WEEKS_LOOKBACK = 12;
+  // Weekly reports whose expected submission day is known (0=Sun..6=Sat).
+  // Only reports listed here get "catch up on the day that already passed"
+  // treatment in submitReport's period selection -- other weekly reports
+  // (Sunday Service, Weekly Oikos, etc.) have no configured due day, so
+  // they fall back to plain "current week only" duplicate checking rather
+  // than guessing which day they're supposed to land on.
+  //
+  // Keyed by report name, not id, which is fragile: renaming "MC
+  // Attendance Report" silently drops it back to no-due-day behavior with
+  // no error. Acceptable short-term, but the due day should move to a
+  // real column on Report (alongside submissionFrequency) so it survives
+  // renames and can be configured per-report instead of hardcoded here.
+  private static readonly REPORT_DUE_DAY_OF_WEEK: Record<string, number> = {
+    [ReportsService.MCA_REPORT_NAME.toLowerCase()]: 3, // Wednesday
+  };
 
   constructor(
     @Inject('CONNECTION') connection: Connection,
@@ -64,6 +101,7 @@ export class ReportsService {
     private readonly appLogger: AppLogger,
     private readonly tenantContext: TenantContext,
     private readonly fellowshipAttendanceService: FellowshipAttendanceService,
+    private readonly notificationsService: NotificationsService,
   ) {
     this.reportRepository = connection.getRepository(Report);
     this.reportFieldRepository = connection.getRepository(ReportField);
@@ -75,9 +113,77 @@ export class ReportsService {
     this.treeRepository = connection.getTreeRepository(Group);
     this.userRepository = connection.getRepository(User);
     this.contactRepository = connection.getRepository(Contact);
+    this.connection = connection;
     this.logger = this.appLogger.createContextLogger('ReportsService');
   }
+  private async resolveReportSubmissionRecipients(
+    targetGroup: Group,
+  ): Promise<number[]> {
+    const tenantId = this.tenantContext.requireTenant();
 
+    // Manual parentId walk, mirroring GroupTreeService.findAncestorIds.
+    // treeRepository.findAncestors() relies on the closure table, which can
+    // drift from parentId — same reason GroupTreeService avoids it.
+    const groupIds: number[] = [targetGroup.id];
+    const visited = new Set<number>([targetGroup.id]);
+
+    let currentParentId = targetGroup.parentId
+      ? Number(targetGroup.parentId)
+      : null;
+
+    while (currentParentId !== null && !isNaN(currentParentId)) {
+      if (visited.has(currentParentId)) break;
+      visited.add(currentParentId);
+      groupIds.push(currentParentId);
+
+      const parentGroup = await this.treeRepository.findOne({
+        where: { id: currentParentId, tenant: { id: tenantId } as any },
+        select: ['id', 'parentId'],
+      });
+      currentParentId = parentGroup?.parentId
+        ? Number(parentGroup.parentId)
+        : null;
+    }
+
+    // groupIds above were only ever discovered via tenant-scoped
+    // treeRepository lookups, but the membership query itself is
+    // unscoped — filter through the tenant-scoped group relation so a
+    // stray/duplicate groupId in another tenant can never leak a leader
+    // into this tenant's recipient list.
+    const leaderMemberships = await this.groupMembershipRepo.find({
+      where: {
+        groupId: In(groupIds),
+        role: GroupRole.Leader,
+        isActive: true,
+        group: { tenant: { id: tenantId } as any },
+      },
+      relations: ['group'],
+    });
+
+    const leaderContactIds = [
+      ...new Set(leaderMemberships.map((m) => m.contactId)),
+    ];
+    if (leaderContactIds.length === 0) {
+      return [];
+    }
+
+    const leaderUsers = await this.userRepository.find({
+      where: { contactId: In(leaderContactIds), tenant: { id: tenantId } },
+      select: ['id'],
+    });
+
+    return leaderUsers.map((u) => u.id);
+  }
+  // Formats a Date as YYYY-MM-DD using LOCAL calendar fields. Never use
+  // toISOString().slice(0,10) for reportingPeriod/week-boundary keys — it
+  // converts to UTC and will silently shift the date for any timezone ahead
+  // of UTC (e.g. local midnight can fall on the previous UTC day).
+  private formatDateKey(date: Date): string {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
   async createReport(reportDto: ReportDto, user: UserDto): Promise<ReportDto> {
     const report = new Report();
     report.name = reportDto.name;
@@ -114,9 +220,14 @@ export class ReportsService {
   ): Promise<ApiResponse<ReportSubmissionDataDto>> {
     const { data } = submissionDto;
 
-    // Retrieve the report by its ID
+    // Retrieve the report by its ID, scoped to the active tenant
+    const tenantId = this.tenantContext.requireTenant();
     const report = await this.reportRepository.findOne({
-      where: { id: reportId, status: ReportStatus.ACTIVE },
+      where: {
+        id: reportId,
+        status: ReportStatus.ACTIVE,
+        tenant: { id: tenantId },
+      },
       relations: ['targetGroupCategory', 'fields'],
     });
     if (!report) {
@@ -129,23 +240,6 @@ export class ReportsService {
     });
     if (!submittingUser) {
       throw new NotFoundException(`User with ID ${user.id} not found`);
-    }
-
-    // A user may only submit a given report once per week (week starts Sunday)
-    const weekStart = this.getStartOfWeek(new Date());
-    const weekEnd = new Date(weekStart);
-    weekEnd.setDate(weekEnd.getDate() + 7);
-    const existingSubmission = await this.reportSubmissionRepository.findOne({
-      where: {
-        report: { id: reportId },
-        user: { id: submittingUser.id },
-        submittedAt: Between(weekStart, weekEnd),
-      },
-    });
-    if (existingSubmission) {
-      throw new BadRequestException(
-        `You have already submitted "${report.name}" for this week`,
-      );
     }
 
     let targetGroup: Group | null = null;
@@ -272,65 +366,147 @@ export class ReportsService {
       targetGroup = userGroups[0];
     }
 
-    // Create and save the report submission
-    const reportSubmission = new ReportSubmission();
-    reportSubmission.report = report;
-    reportSubmission.submittedAt = new Date();
-    reportSubmission.user = submittingUser;
-    if (targetGroup) {
-      reportSubmission.group = targetGroup;
-    }
-    const savedSubmission =
-      await this.reportSubmissionRepository.save(reportSubmission);
+    // A report may only be submitted once per reporting period per group,
+    // where the period length is driven by report.submissionFrequency.
+    // Reports with no associated group fall back to limiting the
+    // submitting user to one submission per period. 'custom' has no fixed
+    // cadence defined anywhere in the schema, so it's exempt from this
+    // check entirely and its reportingPeriod is left undefined (NULLs
+    // never collide with the unique index on
+    // report+group/user+reportingPeriod).
+    //
+    // For weekly reports with a known due day (see
+    // REPORT_DUE_DAY_OF_WEEK -- currently only MC Attendance Report,
+    // due Wednesdays), a reporting "cycle" runs due-day..due-day+6 (e.g.
+    // Wed..Tue) and is keyed by the Sunday that falls *inside* that cycle
+    // -- always due-day-of-week + 4 days later, never the Sunday that
+    // precedes the due day. Concretely, for Wednesday: a submission on
+    // Wed/Thu/Fri/Sat targets the Sunday ahead (the one that closes out
+    // this cycle); a submission on Sun/Mon/Tue is the catch-up tail of the
+    // *previous* cycle, so it targets the current Sunday-anchored week
+    // unchanged. This is deliberately day-aware, not "whichever period
+    // happens to be empty" -- an on-time Wednesday submission always
+    // targets its own upcoming cycle even if the previous one was never
+    // submitted, and a late catch-up never eats the slot for the next
+    // on-time submission.
+    // Reports with no configured due day (Sunday Service, Weekly Oikos,
+    // daily/monthly reports, etc.) don't get this treatment since their
+    // expected day isn't known -- they simply target the current period.
+    // Whichever single period is selected, a submission that already
+    // exists for it is rejected outright; it is never silently
+    // reassigned to a different period.
+    const now = new Date();
+    let targetPeriod: string | undefined = undefined;
+    if (report.submissionFrequency !== 'custom') {
+      const periodStart = this.getDueDayAwarePeriodStart(
+        now,
+        report.name,
+        report.submissionFrequency,
+      );
+      targetPeriod = this.formatDateKey(periodStart);
 
-    // Retrieve all fields for the report to map field names to their respective entities
+      const periodScopeWhere: any = {
+        report: { id: reportId, tenant: { id: tenantId } },
+        reportingPeriod: targetPeriod,
+      };
+      if (targetGroup) {
+        periodScopeWhere.group = { id: targetGroup.id };
+      } else {
+        periodScopeWhere.user = { id: submittingUser.id };
+      }
+      const existingSubmission = await this.reportSubmissionRepository.findOne({
+        where: periodScopeWhere,
+      });
+      if (existingSubmission) {
+        throw new BadRequestException(
+          targetGroup
+            ? `"${report.name}" has already been submitted for ${targetGroup.name} for the period starting ${targetPeriod}`
+            : `You have already submitted "${report.name}" for the period starting ${targetPeriod}`,
+        );
+      }
+    }
+
+    // Retrieve all fields for the report to map field names to their respective
+    // entities, and validate every submitted field name up front -- before any
+    // row is persisted -- so an unknown field can never leave a parent
+    // ReportSubmission stranded in the database with no data underneath it.
     const fields = await this.reportFieldRepository.find({
       where: { report: { id: report.id } },
     });
     const fieldNameToFieldMap = new Map(
       fields.map((field) => [field.name, field]),
     );
-    // Prepare SubmissionData entities
-    const submissionDataEntities = Object.entries(data).map(
-      ([fieldName, fieldValue]) => {
-        const field = fieldNameToFieldMap.get(fieldName);
-        if (!field) {
-          throw new Error(`Field with name '${fieldName}' not found in report`);
-        }
-        const submissionData = new ReportSubmissionData();
-        submissionData.reportSubmission = savedSubmission;
-        submissionData.reportField = field; // Directly use the field entity
-        submissionData.fieldValue = fieldValue;
-        return submissionData;
-      },
-    );
-
-    // Save all SubmissionData entities
-    await this.reportSubmissionDataRepository.save(submissionDataEntities);
-
-    // WHM Sunday Service Report: compute and persist PGA = 1Sv + 2Sv + YXP + kids
-    if (report.functionName === 'whmSundayService') {
-      const slot = (name: string) => {
-        const v = data[name];
-        return typeof v === 'number' ? v : parseFloat(String(v ?? 0)) || 0;
-      };
-      const pga =
-        slot('1Sv') +
-        slot('2Sv') +
-        slot('YXP') +
-        slot('kids') +
-        slot('local') +
-        slot('hc1') +
-        slot('hc2') +
-        slot('hc3');
-      const pgaField = fieldNameToFieldMap.get('pga');
-      if (pgaField) {
-        const pgaRow = new ReportSubmissionData();
-        pgaRow.reportSubmission = savedSubmission;
-        pgaRow.reportField = pgaField;
-        pgaRow.fieldValue = String(pga);
-        await this.reportSubmissionDataRepository.save(pgaRow);
+    for (const fieldName of Object.keys(data)) {
+      if (!fieldNameToFieldMap.has(fieldName)) {
+        throw new BadRequestException(
+          `Field with name '${fieldName}' not found in report`,
+        );
       }
+    }
+
+    // Create the report submission, its field data, and any computed fields
+    // (e.g. PGA) in a single transaction, so a failure partway through never
+    // leaves a parent submission occupying the period with no data behind it.
+    let savedSubmission: ReportSubmission;
+    try {
+      savedSubmission = await this.connection.transaction(async (manager) => {
+        const reportSubmission = new ReportSubmission();
+        reportSubmission.report = report;
+        reportSubmission.submittedAt = now;
+        reportSubmission.user = submittingUser;
+        reportSubmission.reportingPeriod = targetPeriod;
+        if (targetGroup) {
+          reportSubmission.group = targetGroup;
+        }
+        const saved = await manager.save(ReportSubmission, reportSubmission);
+
+        const submissionDataEntities = Object.entries(data).map(
+          ([fieldName, fieldValue]) => {
+            const submissionData = new ReportSubmissionData();
+            submissionData.reportSubmission = saved;
+            submissionData.reportField = fieldNameToFieldMap.get(fieldName);
+            submissionData.fieldValue = fieldValue;
+            return submissionData;
+          },
+        );
+        await manager.save(ReportSubmissionData, submissionDataEntities);
+
+        // WHM Sunday Service Report: compute and persist PGA = 1Sv + 2Sv + YXP + kids
+        if (report.functionName === 'whmSundayService') {
+          const slot = (name: string) => {
+            const v = data[name];
+            return typeof v === 'number' ? v : parseFloat(String(v ?? 0)) || 0;
+          };
+          const pga =
+            slot('1Sv') +
+            slot('2Sv') +
+            slot('YXP') +
+            slot('kids') +
+            slot('local') +
+            slot('hc1') +
+            slot('hc2') +
+            slot('hc3');
+          const pgaField = fieldNameToFieldMap.get('pga');
+          if (pgaField) {
+            const pgaRow = new ReportSubmissionData();
+            pgaRow.reportSubmission = saved;
+            pgaRow.reportField = pgaField;
+            pgaRow.fieldValue = String(pga);
+            await manager.save(ReportSubmissionData, pgaRow);
+          }
+        }
+
+        return saved;
+      });
+    } catch (err) {
+      if ((err as any).code === '23505') {
+        throw new BadRequestException(
+          targetGroup
+            ? `"${report.name}" has already been submitted for ${targetGroup.name} for the period starting ${targetPeriod}`
+            : `You have already submitted "${report.name}" for the period starting ${targetPeriod}`,
+        );
+      }
+      throw err;
     }
 
     // Record fellowship attendance if the report contains the relevant dynamic fields
@@ -372,12 +548,66 @@ export class ReportsService {
           metadata: {
             reportId,
             submissionId: savedSubmission.id,
-            error: err.message,
+            error: err?.message,
           },
         },
       );
     }
 
+    const formattedDate = getHumanReadableDate(savedSubmission.submittedAt);
+    const fullName = getUserDisplayName(savedSubmission.user);
+
+    if (targetGroup) {
+      try {
+        const recipientUserIds =
+          await this.resolveReportSubmissionRecipients(targetGroup);
+        const notificationResults = await Promise.allSettled(
+          recipientUserIds.map((userId) =>
+            this.notificationsService.create({
+              userId,
+              type: NotificationType.REPORT_SUBMITTED,
+              title: `${report.name} submitted`,
+              body: `${fullName} submitted for ${targetGroup.name}`,
+              link: '/reports',
+            }),
+          ),
+        );
+        notificationResults.forEach((result, index) => {
+          if (result.status === 'rejected') {
+            this.logger.business(
+              'warn',
+              'Skipped report submission notification',
+              {
+                operation: 'submitReport',
+                metadata: {
+                  reportId,
+                  submissionId: savedSubmission.id,
+                  userId: recipientUserIds[index],
+                  reason: result.reason?.message,
+                },
+              },
+            );
+          }
+        });
+      } catch (err) {
+        // Covers failures in resolveReportSubmissionRecipients itself
+        // (e.g. a DB error walking the group tree) — the report was already
+        // submitted successfully, so a recipient-resolution failure must not
+        // fail the whole request.
+        this.logger.business(
+          'warn',
+          'Skipped report submission notifications',
+          {
+            operation: 'submitReport',
+            metadata: {
+              reportId,
+              submissionId: savedSubmission.id,
+              reason: err?.message,
+            },
+          },
+        );
+      }
+    }
     // Prepare the response
     const response: ApiResponse<ReportSubmissionDataDto> = {
       data: {
@@ -389,15 +619,26 @@ export class ReportsService {
       status: HttpStatus.OK,
       message: 'Report submitted successfully.',
     };
-
-    // Send confirmation email (assuming sendMail is an asynchronous operation)
-    const formattedDate = getHumanReadableDate(savedSubmission.submittedAt);
-    const fullName = getUserDisplayName(savedSubmission.user);
-    await this.sendMail(
-      savedSubmission.user.username,
-      'Project Zoe - Report Submitted',
-      { submissionDate: formattedDate, fullName },
-    );
+    try {
+      await this.sendMail(
+        savedSubmission.user.username,
+        'Project Zoe - Report Submitted',
+        { submissionDate: formattedDate, fullName },
+      );
+    } catch (err) {
+      this.logger.business(
+        'warn',
+        'Report submitted but confirmation email failed',
+        {
+          operation: 'submitReport',
+          metadata: {
+            reportId,
+            submissionId: savedSubmission.id,
+            reason: err?.message,
+          },
+        },
+      );
+    }
 
     return response;
   }
@@ -523,6 +764,69 @@ export class ReportsService {
     startOfWeek.setHours(0, 0, 0, 0);
     startOfWeek.setDate(startOfWeek.getDate() - startOfWeek.getDay()); // Sunday = 0
     return startOfWeek;
+  }
+
+  // Start of the period containing `date`, keyed by submissionFrequency.
+  // Never called for 'custom' -- callers skip period logic for that case.
+  private getPeriodStart(date: Date, frequency: string): Date {
+    switch (frequency) {
+      case 'daily': {
+        const startOfDay = new Date(date);
+        startOfDay.setHours(0, 0, 0, 0);
+        return startOfDay;
+      }
+      case 'monthly':
+        return new Date(date.getFullYear(), date.getMonth(), 1);
+      case 'weekly':
+      default:
+        return this.getStartOfWeek(date);
+    }
+  }
+
+  private getNextPeriodStart(periodStart: Date, frequency: string): Date {
+    const next = new Date(periodStart);
+    switch (frequency) {
+      case 'daily':
+        next.setDate(next.getDate() + 1);
+        return next;
+      case 'monthly':
+        next.setMonth(next.getMonth() + 1);
+        return next;
+      case 'weekly':
+      default:
+        next.setDate(next.getDate() + 7);
+        return next;
+    }
+  }
+
+  // The reportingPeriod a submission made "now" would be assigned to, for
+  // reports with a configured due day (see REPORT_DUE_DAY_OF_WEEK). Shared
+  // by submitReport (to pick the target period for a new submission) and
+  // getWeeklyMcaSummary (to query the period that's currently "live" for
+  // display) so the two can never disagree about which period "now" falls
+  // in. Always Sunday-anchored, even for reports whose due day isn't
+  // Sunday -- see getStartOfWeek.
+  //
+  // The period key is the Sunday *inside* the due-day..due-day+6 cycle
+  // (due-day-of-week + 4 days), not the Sunday that precedes the due day.
+  // So on/after the due day (e.g. Wed/Thu/Fri/Sat) rolls forward to next
+  // week's Sunday -- that cycle's own key -- while before the due day
+  // (Sun/Mon/Tue, the catch-up tail of the *previous* cycle) stays on the
+  // current Sunday-anchored week, which is that previous cycle's key.
+  private getDueDayAwarePeriodStart(
+    now: Date,
+    reportName: string,
+    frequency: string,
+  ): Date {
+    const currentPeriodStart = this.getPeriodStart(now, frequency);
+    const dueDayOfWeek =
+      frequency === 'weekly'
+        ? ReportsService.REPORT_DUE_DAY_OF_WEEK[reportName?.toLowerCase()]
+        : undefined;
+
+    return dueDayOfWeek !== undefined && now.getDay() >= dueDayOfWeek
+      ? this.getNextPeriodStart(currentPeriodStart, 'weekly')
+      : currentPeriodStart;
   }
 
   async getReport(reportId: number): Promise<Report> {
@@ -890,6 +1194,30 @@ export class ReportsService {
    * Looks up contact names for every dynamic_member_selector field across
    * one or more submissions' submissionData, in a single batched query.
    */
+  private async fetchContactNames(
+    contactIds: number[],
+  ): Promise<Map<number, string>> {
+    if (contactIds.length === 0) {
+      return new Map();
+    }
+
+    const tenantId = this.tenantContext.requireTenant();
+    const contacts = await this.contactRepository
+      .createQueryBuilder('c')
+      .innerJoin('c.person', 'p')
+      .where('c.id IN (:...contactIds)', { contactIds })
+      .andWhere('c.tenantId = :tenantId', { tenantId })
+      .select([
+        'c.id AS id',
+        'p.firstName AS "firstName"',
+        'p.lastName AS "lastName"',
+        'p.middleName AS "middleName"',
+      ])
+      .getRawMany();
+
+    return new Map(contacts.map((c) => [c.id, getPersonFullName(c)]));
+  }
+
   private async fetchMemberSelectorContactNames(
     submissionDataLists: ReportSubmissionData[][],
   ): Promise<Map<number, string>> {
@@ -906,26 +1234,7 @@ export class ReportsService {
         }
       }
     }
-
-    if (contactIds.size === 0) {
-      return new Map();
-    }
-
-    const contacts = await this.contactRepository
-      .createQueryBuilder('c')
-      .innerJoin('c.person', 'p')
-      .where('c.id IN (:...contactIds)', {
-        contactIds: Array.from(contactIds),
-      })
-      .select([
-        'c.id AS id',
-        'p.firstName AS "firstName"',
-        'p.lastName AS "lastName"',
-        'p.middleName AS "middleName"',
-      ])
-      .getRawMany();
-
-    return new Map(contacts.map((c) => [c.id, getPersonFullName(c)]));
+    return this.fetchContactNames(Array.from(contactIds));
   }
 
   /**
@@ -1535,5 +1844,294 @@ export class ReportsService {
       });
       return [];
     }
+  }
+
+  async getWeeklyMcaSummary(user: UserDto): Promise<{
+    total: number;
+    breakdown: { groupId: number; groupName: string; total: number }[];
+    weekStart: string;
+    weekEnd: string;
+    reportFound: boolean;
+  }> {
+    const tenantId = this.tenantContext.requireTenant();
+
+    // The MC Attendance Report's actual reporting week runs Wednesday to
+    // the following Tuesday (due Wednesdays, with a Sun-Tue catch-up
+    // window for the Wednesday that just passed -- see
+    // REPORT_DUE_DAY_OF_WEEK). reportingPeriod is stored as the Sunday
+    // that falls *inside* that cycle -- 4 days after its Wednesday, not
+    // the Sunday before it -- so periodStart is what we query by, while
+    // weekStart/weekEnd (its Wednesday..Tuesday equivalent, periodStart
+    // minus 4 days) is what gets displayed to the user.
+    const periodStart = this.getDueDayAwarePeriodStart(
+      new Date(),
+      ReportsService.MCA_REPORT_NAME,
+      'weekly',
+    );
+    const weekStart = new Date(periodStart);
+    weekStart.setDate(weekStart.getDate() - 4);
+    const weekEnd = new Date(weekStart);
+    weekEnd.setDate(weekEnd.getDate() + 6);
+
+    const emptyResult = {
+      total: 0,
+      breakdown: [] as { groupId: number; groupName: string; total: number }[],
+      weekStart: this.formatDateKey(weekStart),
+      weekEnd: this.formatDateKey(weekEnd),
+    };
+
+    const attendanceField = await this.reportFieldRepository
+      .createQueryBuilder('field')
+      .innerJoinAndSelect('field.report', 'report')
+      .where('LOWER(field.label) = LOWER(:label)', {
+        label: ReportsService.MCA_FIELD_LABEL,
+      })
+      .andWhere('LOWER(report.name) = LOWER(:reportName)', {
+        reportName: ReportsService.MCA_REPORT_NAME,
+      })
+      .andWhere('report.status = :status', { status: ReportStatus.ACTIVE })
+      .andWhere('report.tenant = :tenantId', { tenantId })
+      .getOne();
+
+    if (!attendanceField) {
+      this.logger.business(
+        'warn',
+        'MCA field not found for tenant; skipping weekly summary',
+        {
+          operation: 'getWeeklyMcaSummary',
+          metadata: {
+            tenantId,
+            reportName: ReportsService.MCA_REPORT_NAME,
+            fieldLabel: ReportsService.MCA_FIELD_LABEL,
+          },
+        },
+      );
+      return { ...emptyResult, reportFound: false };
+    }
+
+    const groupIds = await this.getUserManageableGroups(user);
+    if (groupIds.length === 0) {
+      return { ...emptyResult, reportFound: true };
+    }
+
+    const fieldId = attendanceField.id;
+    const reportId = attendanceField.report.id;
+
+    // Filter by reportingPeriod, not submittedAt: reportingPeriod is the
+    // period submitReport deliberately assigned this submission to
+    // (including MC's Wednesday due-day catch-up window -- see
+    // REPORT_DUE_DAY_OF_WEEK), while submittedAt is just when it was
+    // physically typed in. A Sunday catch-up submission is stored against
+    // *last* week's reportingPeriod on purpose; bucketing by submittedAt
+    // here would wrongly fold it into this week's total.
+    const submissions = await this.reportSubmissionRepository
+      .createQueryBuilder('submission')
+      .innerJoinAndSelect('submission.group', 'group')
+      .innerJoin('submission.report', 'submissionReport')
+      .innerJoinAndSelect(
+        'submission.submissionData',
+        'submissionData',
+        'submissionData.reportField = :fieldId',
+        { fieldId },
+      )
+      .where('submission.report = :reportId', { reportId })
+      .andWhere('group.id IN (:...groupIds)', { groupIds })
+      .andWhere('submission.reportingPeriod = :period', {
+        period: this.formatDateKey(periodStart),
+      })
+      .andWhere('submissionReport.tenant = :tenantId', { tenantId })
+      .andWhere('group.tenant = :tenantId', { tenantId })
+      .getMany();
+
+    let total = 0;
+    const breakdownMap = new Map<
+      number,
+      { groupId: number; groupName: string; total: number }
+    >();
+
+    for (const submission of submissions) {
+      for (const sd of submission.submissionData) {
+        const raw = sd.fieldValue;
+        const text = String(raw).trim();
+        const num = typeof raw === 'number' ? raw : Number(text);
+        if (text === '' || !Number.isFinite(num)) continue;
+
+        total += num;
+        const group = submission.group;
+        const existing = breakdownMap.get(group.id);
+        if (existing) {
+          existing.total += num;
+        } else {
+          breakdownMap.set(group.id, {
+            groupId: group.id,
+            groupName: group.name,
+            total: num,
+          });
+        }
+      }
+    }
+    return {
+      total,
+      breakdown: Array.from(breakdownMap.values()).sort(
+        (a, b) => b.total - a.total,
+      ),
+      weekStart: emptyResult.weekStart,
+      weekEnd: emptyResult.weekEnd,
+      reportFound: true,
+    };
+  }
+
+  async getMcSubmissionCompliance(
+    user: UserDto,
+    from?: Date,
+    to?: Date,
+  ): Promise<McComplianceResponse> {
+    const tenantId = this.tenantContext.requireTenant();
+    const rangeEnd = to ?? new Date();
+    const earliestAllowed = this.subtractWeeks(
+      rangeEnd,
+      ReportsService.COMPLIANCE_MAX_WEEKS_LOOKBACK,
+    );
+    const rangeStart = from && from > earliestAllowed ? from : earliestAllowed;
+    const weekStarts = this.getReportingWeekStarts(rangeStart, rangeEnd);
+    if (weekStarts.length === 0) {
+      return { weekStarts: [], groups: [] };
+    }
+    const weekStartIsoList = weekStarts.map((d) => this.formatDateKey(d));
+    const currentWeekIso = weekStartIsoList[weekStartIsoList.length - 1];
+
+    const groupIds = await this.getUserManageableGroups(user);
+    if (groupIds.length === 0) {
+      return { weekStarts: weekStartIsoList, groups: [] };
+    }
+
+    const mcGroups = await this.treeRepository.find({
+      where: {
+        id: In(groupIds),
+        category: { purpose: GroupCategoryPurpose.FELLOWSHIP } as any,
+        tenant: { id: tenantId } as any,
+      },
+      relations: ['category'],
+    });
+    if (mcGroups.length === 0) {
+      return { weekStarts: weekStartIsoList, groups: [] };
+    }
+    const mcGroupIds = mcGroups.map((g) => g.id);
+
+    const attendanceReport = await this.reportRepository
+      .createQueryBuilder('report')
+      .where('LOWER(report.name) = LOWER(:reportName)', {
+        reportName: ReportsService.MCA_REPORT_NAME,
+      })
+      .andWhere('report.status = :status', { status: ReportStatus.ACTIVE })
+      .andWhere('report.tenant = :tenantId', { tenantId })
+      .getOne();
+    if (!attendanceReport) {
+      return { weekStarts: weekStartIsoList, groups: [] };
+    }
+
+    // Bucket by the stored reportingPeriod, not submittedAt: reportingPeriod
+    // is the period submitReport deliberately assigned each submission to
+    // (including MC's Wednesday due-day catch-up window -- see
+    // REPORT_DUE_DAY_OF_WEEK), so it's the authoritative answer to "which
+    // week did this cover." Deriving the bucket from submittedAt instead
+    // would mark a legitimately-covered week as missed whenever a late
+    // catch-up submission's timestamp falls in the following week.
+    const submissions = await this.reportSubmissionRepository.find({
+      where: {
+        report: { id: attendanceReport.id },
+        group: { id: In(mcGroupIds) },
+        reportingPeriod: In(weekStartIsoList),
+      },
+      relations: ['group'],
+    });
+
+    const submittedWeeksByGroup = new Map<number, Set<string>>();
+    for (const submission of submissions) {
+      const groupId = submission.group.id;
+      const weekKey = submission.reportingPeriod;
+      if (!submittedWeeksByGroup.has(groupId)) {
+        submittedWeeksByGroup.set(groupId, new Set());
+      }
+      submittedWeeksByGroup.get(groupId).add(weekKey);
+    }
+
+    const leaderNameByGroupId =
+      await this.getMcLeaderNamesByGroupId(mcGroupIds);
+
+    const groups: McComplianceGroupStatus[] = mcGroups
+      .map((group) => {
+        const submittedWeeks =
+          submittedWeeksByGroup.get(group.id) ?? new Set<string>();
+        const missedWeeks = weekStartIsoList.filter(
+          (week) => !submittedWeeks.has(week),
+        );
+
+        return {
+          groupId: group.id,
+          groupName: group.name,
+          leaderName: leaderNameByGroupId.get(group.id) ?? 'No leader assigned',
+          weeksInRange: weekStartIsoList.length,
+          weeksMissed: missedWeeks.length,
+          missedWeeks,
+          missingCurrentWeek: missedWeeks.includes(currentWeekIso),
+        };
+      })
+      .filter((group) => group.weeksMissed > 0)
+      .sort((a, b) => b.weeksMissed - a.weeksMissed);
+
+    return { weekStarts: weekStartIsoList, groups };
+  }
+
+  private getReportingWeekStarts(from: Date, to: Date): Date[] {
+    const weeks: Date[] = [];
+    let cursor = this.getStartOfWeek(from);
+    const lastWeekStart = this.getStartOfWeek(to);
+
+    while (cursor <= lastWeekStart) {
+      weeks.push(new Date(cursor));
+      cursor = new Date(cursor);
+      cursor.setDate(cursor.getDate() + 7);
+    }
+    return weeks;
+  }
+
+  private subtractWeeks(date: Date, weeks: number): Date {
+    const result = new Date(date);
+    result.setDate(result.getDate() - weeks * 7);
+    return result;
+  }
+
+  private async getMcLeaderNamesByGroupId(
+    groupIds: number[],
+  ): Promise<Map<number, string>> {
+    const leaderMemberships = await this.groupMembershipRepo.find({
+      where: {
+        groupId: In(groupIds),
+        role: GroupRole.Leader,
+        isActive: true,
+        group: { tenant: { id: this.tenantContext.requireTenant() } as any },
+      },
+      order: { groupId: 'ASC', id: 'ASC' },
+    });
+    if (leaderMemberships.length === 0) {
+      return new Map<number, string>();
+    }
+
+    const contactIds = [...new Set(leaderMemberships.map((m) => m.contactId))];
+    const nameByContactId = await this.fetchContactNames(contactIds);
+
+    const leaderNameByGroupId = new Map<number, string>();
+    for (const membership of leaderMemberships) {
+      // A group could have more than one active leader; first one wins —
+      // consistent with how the rest of this file treats "the" MC leader.
+      if (!leaderNameByGroupId.has(membership.groupId)) {
+        leaderNameByGroupId.set(
+          membership.groupId,
+          nameByContactId.get(membership.contactId) ?? 'Unknown leader',
+        );
+      }
+    }
+    return leaderNameByGroupId;
   }
 }
