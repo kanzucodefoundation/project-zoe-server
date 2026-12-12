@@ -152,6 +152,24 @@ Schema changes ship as migrations in `src/migrations/` (CLI configured in
 auto-run `npm run migration:run` against staging (on push to `develop`) and
 production (on push to `master`)** — merging a migration is deploying it.
 
+### Entity relations
+
+Always model entity-to-entity references with `@ManyToOne` (or `@OneToOne`),
+never with a bare `@Column()`. A bare `@Column() thingId: number` has no FK
+constraint in the database — any integer is accepted, orphaned records
+accumulate silently, and cascade/restrict behaviour cannot be configured.
+
+**Preferred pattern** — declare only the relation; TypeORM auto-creates the FK column:
+
+```ts
+@ManyToOne(() => Group, { nullable: false, onDelete: 'RESTRICT' })
+group: Group;
+```
+
+Use `onDelete: 'RESTRICT'` by default to prevent accidental deletion of a
+referenced row. Use `'CASCADE'` only when child records should be destroyed
+with the parent, and `'SET NULL'` only on explicitly nullable relations.
+
 ## 6. Seeding
 
 `ComprehensiveSeedService` seeds default group categories with their `purpose`
