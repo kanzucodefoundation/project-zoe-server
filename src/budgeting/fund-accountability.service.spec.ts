@@ -114,6 +114,25 @@ describe('FundAccountabilityService', () => {
         if (entity === RequisitionLineItem) return {};
         throw new Error(`Unexpected entity in getRepository: ${entity}`);
       }) as any,
+      transaction: jest.fn(async (cb: (manager: any) => Promise<any>) => {
+        const manager = {
+          findOne: jest.fn((entity: any, opts: any) => {
+            if (entity === FundAccountability)
+              return mockAccountabilityRepo.findOne(opts);
+            if (entity === AccountabilityLineItem)
+              return mockLineItemRepo.findOne(opts);
+            return Promise.resolve(null);
+          }),
+          save: jest.fn((entity: any, data: any) => {
+            if (entity === FundAccountability)
+              return mockAccountabilityRepo.save(data);
+            if (entity === AccountabilityLineItem)
+              return mockLineItemRepo.save(data);
+            return Promise.resolve(data);
+          }),
+        };
+        return cb(manager);
+      }) as any,
     };
 
     const module: TestingModule = await Test.createTestingModule({

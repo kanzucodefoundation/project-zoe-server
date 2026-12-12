@@ -418,6 +418,13 @@ export class FundRequisitionService {
       notes: dto.notes,
     });
 
+    // Refresh surplus in case a prior cycle closed after this requisition was created
+    const latestSurplus = await this.getPreviousSurplus(tenantId, req.groupId);
+    if (Number(latestSurplus) !== Number(req.surplusFromPrevious)) {
+      req.surplusFromPrevious = latestSurplus;
+      req.amountDue = Number(req.totalRequested) - latestSurplus;
+    }
+
     req.disbursedFromAccountId = dto.disbursedFromAccountId;
     req.status = RequisitionStatus.DISBURSED;
 
