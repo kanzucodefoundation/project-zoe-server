@@ -65,14 +65,20 @@ export class MakerCheckerService {
    * Rules:
    *  - REVIEWED requires a prior SUBMITTED entry (level 1).
    *  - APPROVED requires a prior REVIEWED entry (level 2).
-   *  - DISBURSED requires a prior APPROVED entry (level 3).
+   *  - SENIOR_APPROVED requires a prior APPROVED entry.
+   *  - DISBURSED requires SENIOR_APPROVED when the config has a seniorApproverUserId
+   *    and the amount meets the threshold (or no threshold is set). Otherwise requires APPROVED.
    *  - REJECTED / RETURNED_FOR_REVISION are always permitted (checker judgement).
+   *
+   * @param context.groupId  Required for the DISBURSED senior-approval gate.
+   * @param context.amount   The requisition amount; used to evaluate the senior-approver threshold.
    */
   async canAdvance(
     tenantId: number,
     entityType: MakerCheckerEntityType,
     entityId: number,
     toAction: MakerCheckerAction,
+    context?: { groupId?: number; amount?: number },
   ): Promise<{ allowed: boolean; reason?: string }> {
     if (
       toAction === MakerCheckerAction.REJECTED ||
@@ -95,16 +101,61 @@ export class MakerCheckerService {
     }
 
     if (toAction === MakerCheckerAction.APPROVED) {
-      if (!actions.has(MakerCheckerAction.REVIEWED)) {
+      const lastSubmitted = [...history]
+        .reverse()
+        .find((h) => h.action === MakerCheckerAction.SUBMITTED);
+      const lastReviewed = [...history]
+        .reverse()
+        .find((h) => h.action === MakerCheckerAction.REVIEWED);
+      if (
+        !lastReviewed ||
+        !lastSubmitted ||
+        lastReviewed.createdAt <= lastSubmitted.createdAt
+      ) {
         return {
           allowed: false,
-          reason: 'Entity must be reviewed before it can be approved.',
+          reason:
+            'Entity must be reviewed after the most recent submission before it can be approved.',
+        };
+      }
+      return { allowed: true };
+    }
+
+    if (toAction === MakerCheckerAction.SENIOR_APPROVED) {
+      if (!actions.has(MakerCheckerAction.APPROVED)) {
+        return {
+          allowed: false,
+          reason: 'Entity must be approved before senior approval.',
         };
       }
       return { allowed: true };
     }
 
     if (toAction === MakerCheckerAction.DISBURSED) {
+      if (context?.groupId) {
+        const config = await this.getConfig(
+          tenantId,
+          context.groupId,
+          entityType,
+        );
+        if (config?.seniorApproverUserId) {
+          const aboveThreshold =
+            config.seniorApproverMinAmount === null ||
+            config.seniorApproverMinAmount === undefined ||
+            (context.amount !== undefined &&
+              context.amount >= Number(config.seniorApproverMinAmount));
+          if (aboveThreshold) {
+            if (!actions.has(MakerCheckerAction.SENIOR_APPROVED)) {
+              return {
+                allowed: false,
+                reason:
+                  'Senior approval is required before this requisition can be disbursed.',
+              };
+            }
+            return { allowed: true };
+          }
+        }
+      }
       if (!actions.has(MakerCheckerAction.APPROVED)) {
         return {
           allowed: false,
@@ -122,12 +173,14 @@ export class MakerCheckerService {
     entityType: MakerCheckerEntityType,
     entityId: number,
     toAction: MakerCheckerAction,
+    context?: { groupId?: number; amount?: number },
   ): Promise<void> {
     const result = await this.canAdvance(
       tenantId,
       entityType,
       entityId,
       toAction,
+      context,
     );
     if (!result.allowed) {
       throw new BadRequestException(result.reason);
@@ -153,6 +206,8 @@ export class MakerCheckerService {
     currency: string,
     performedById: number,
     performedByName: string,
+    seniorApproverUserId?: number | null,
+    seniorApproverMinAmount?: number | null,
   ): Promise<MakerCheckerConfig> {
     let config = await this.getConfig(tenantId, groupId, entityType);
 
@@ -168,6 +223,8 @@ export class MakerCheckerService {
     config.reviewerUserId = reviewerUserId;
     config.approverUserId = approverUserId;
     config.currency = currency;
+    config.seniorApproverUserId = seniorApproverUserId ?? null;
+    config.seniorApproverMinAmount = seniorApproverMinAmount ?? null;
     config.updatedById = performedById;
     config.updatedByName = performedByName;
 

@@ -28,6 +28,8 @@ import {
   IssueApiKeyDto,
   IssueApiKeyResponseDto,
 } from './dto/api-key.dto';
+import { GroupsService } from '../groups/services/groups.service';
+import { GroupRole } from '../groups/enums/groupRole';
 
 @UseInterceptors(SentryInterceptor, TenantContextInterceptor)
 @UseGuards(JwtAuthGuard)
@@ -37,7 +39,16 @@ export class UsersController {
   constructor(
     private readonly service: UsersService,
     private readonly apiKeyService: UserApiKeyService,
+    private readonly groupsService: GroupsService,
   ) {}
+
+  @Get('me/groups')
+  async getMyGroups(
+    @Query('role') role: GroupRole | undefined,
+    @Request() req: any,
+  ): Promise<{ id: number; name: string }[]> {
+    return this.groupsService.getGroupsByMembership(req.user, role);
+  }
 
   @Get('api-keys')
   async listApiKeys(@Request() req: any): Promise<ApiKeyResponseDto[]> {
