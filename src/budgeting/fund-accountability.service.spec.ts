@@ -68,6 +68,7 @@ function createChainableQb(terminalMethods: Record<string, jest.Mock>) {
     where: jest.fn().mockReturnThis(),
     andWhere: jest.fn().mockReturnThis(),
     orderBy: jest.fn().mockReturnThis(),
+    addOrderBy: jest.fn().mockReturnThis(),
     select: jest.fn().mockReturnThis(),
     ...terminalMethods,
   } as any;

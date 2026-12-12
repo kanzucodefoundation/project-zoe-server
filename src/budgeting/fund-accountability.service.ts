@@ -649,7 +649,8 @@ export class FundAccountabilityService {
       .andWhere('acc.status = :approved', {
         approved: AccountabilityStatus.APPROVED,
       })
-      .orderBy('req.id', 'DESC')
+      .orderBy('req."requisitionDate"', 'DESC')
+      .addOrderBy('req.id', 'DESC')
       .select('acc."closingBalance"');
 
     if (beforeRequisitionId !== undefined) {

@@ -30,6 +30,7 @@ import { BudgetStatus } from './enums/budget.enum';
 
 @Injectable()
 export class FundRequisitionService {
+  private readonly connection: Connection;
   private readonly requisitionRepo: Repository<FundRequisition>;
   private readonly lineItemRepo: Repository<RequisitionLineItem>;
   private readonly budgetRepo: Repository<Budget>;
@@ -42,6 +43,7 @@ export class FundRequisitionService {
     private readonly makerChecker: MakerCheckerService,
     private readonly accountabilityService: FundAccountabilityService,
   ) {
+    this.connection = connection;
     this.requisitionRepo = connection.getRepository(FundRequisition);
     this.lineItemRepo = connection.getRepository(RequisitionLineItem);
     this.budgetRepo = connection.getRepository(Budget);
@@ -392,8 +394,9 @@ export class FundRequisitionService {
     user: any,
   ): Promise<FundRequisition> {
     const tenantId = this.tenantContext.requireTenant();
-    const req = await this.findOne(id);
 
+    // Pre-flight check outside the lock (fast path for bad status).
+    const req = await this.findOne(id);
     if (req.status !== RequisitionStatus.APPROVED) {
       throw new BadRequestException(
         'Only APPROVED requisitions can be disbursed.',
@@ -418,22 +421,39 @@ export class FundRequisitionService {
       notes: dto.notes,
     });
 
-    // Refresh surplus in case a prior cycle closed after this requisition was created.
-    // Pass req.id so only cycles from earlier requisitions are considered — prevents
-    // a later-created requisition's surplus from being double-applied here and again
-    // to the next cycle.
-    const latestSurplus = await this.getPreviousSurplus(
-      tenantId,
-      req.groupId,
-      req.id,
-    );
-    if (Number(latestSurplus) !== Number(req.surplusFromPrevious)) {
-      req.surplusFromPrevious = latestSurplus;
-      req.amountDue = Number(req.totalRequested) - latestSurplus;
-    }
+    // Lock the row, then re-read surplus and flip status atomically.
+    // Without this, two concurrent disbursals of the same requisition could
+    // both compute the same surplus and produce a stale amountDue.
+    await this.connection.transaction(async (manager) => {
+      const lockedReq = await manager.findOne(FundRequisition, {
+        where: { id, tenant: { id: tenantId } },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!lockedReq || lockedReq.status !== RequisitionStatus.APPROVED) {
+        throw new BadRequestException(
+          'Only APPROVED requisitions can be disbursed.',
+        );
+      }
 
-    req.disbursedFromAccountId = dto.disbursedFromAccountId;
-    req.status = RequisitionStatus.DISBURSED;
+      // Always refresh surplus at disbursal — a cycle may have closed after
+      // this requisition was created. Pass req.id so only cycles from earlier
+      // requisitions are counted (prevents double-applying surplus).
+      const latestSurplus = await this.getPreviousSurplus(
+        tenantId,
+        lockedReq.groupId,
+        lockedReq.id,
+      );
+      lockedReq.surplusFromPrevious = latestSurplus;
+      // Clamp to 0 — surplus can exceed totalRequested for a small requisition.
+      lockedReq.amountDue = Math.max(
+        0,
+        Number(lockedReq.totalRequested) - latestSurplus,
+      );
+      lockedReq.disbursedFromAccountId = dto.disbursedFromAccountId;
+      lockedReq.status = RequisitionStatus.DISBURSED;
+
+      await manager.save(FundRequisition, lockedReq);
+    });
 
     await this.auditLog.record({
       tenantId,
@@ -447,7 +467,7 @@ export class FundRequisitionService {
       performedByName: user?.name ?? user?.username ?? 'system',
     });
 
-    return this.requisitionRepo.save(req);
+    return this.findOne(id);
   }
 
   async getHistory(id: number) {
