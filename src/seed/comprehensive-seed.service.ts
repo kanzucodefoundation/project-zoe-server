@@ -184,6 +184,8 @@ export class ComprehensiveSeedService {
           'CRM_EDIT',
           'GROUP_VIEW',
           'GROUP_EDIT',
+          'BUDGET_VIEW',
+          'BUDGET_EDIT',
         ],
         isActive: true,
       },
