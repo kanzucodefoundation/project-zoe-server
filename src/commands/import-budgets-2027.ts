@@ -21,7 +21,7 @@ import 'reflect-metadata';
 import * as path from 'path';
 import * as ExcelJS from 'exceljs';
 import { NestFactory } from '@nestjs/core';
-import { Connection } from 'typeorm';
+import { Connection, In } from 'typeorm';
 import { AppModule } from '../app.module';
 import { Budget } from '../budgeting/entities/budget.entity';
 import { BudgetLineItem } from '../budgeting/entities/budget-line-item.entity';
@@ -30,6 +30,7 @@ import {
   BudgetLineItemUnitType,
 } from '../budgeting/enums/budget.enum';
 import { Tenant } from '../tenants/entities/tenant.entity';
+import Group from '../groups/entities/group.entity';
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -154,7 +155,7 @@ function normalizeUnitType(
   if (s.includes('annual') || s.includes('yearly'))
     return BudgetLineItemUnitType.ANNUAL;
   if (s.includes('one') || s.includes('off') || s.includes('once'))
-    return BudgetLineItemUnitType.ONE_OFF;
+    return BudgetLineItemUnitType.ANNUAL; // ONE_OFF requires expectedMonth which can't be derived from Excel
   return BudgetLineItemUnitType.ANNUAL;
 }
 
@@ -283,6 +284,8 @@ function parseBudgetSheet(ws: ExcelJS.Worksheet): ParsedLineItem[] {
     // Detect E-code section header: col1 is a string like "E100", "E200"
     if (typeof col1 === 'string' && /^E\d+$/.test(col1.trim())) {
       currentCode = col1.trim();
+      inCapitalExpenditure = false;
+      inIncome = false;
       inExpenditure = true;
       continue;
     }
@@ -290,6 +293,8 @@ function parseBudgetSheet(ws: ExcelJS.Worksheet): ParsedLineItem[] {
     // Detect E-code sub-section header: col1 is a number >= 100 (like 110, 120)
     if (typeof col1 === 'number' && col1 >= 100 && col1 < 10000) {
       currentCode = `E${col1}`;
+      inCapitalExpenditure = false;
+      inIncome = false;
       inExpenditure = true;
       continue;
     }
@@ -308,10 +313,7 @@ function parseBudgetSheet(ws: ExcelJS.Worksheet): ParsedLineItem[] {
       // These are budgeted as spend but use asset codes so actual purchases
       // can be categorised correctly on the chart of accounts.
       const aCode = CAPITAL_CODE_MAP[col2.toLowerCase().trim()];
-      if (!aCode) continue; // unknown item (e.g. "Total Assets")
-
-      // Skip section summary rows (Total Assets has only col6 populated)
-      if (col4 === 0 && col5 === 0 && col6 > 0) continue;
+      if (!aCode) continue; // unknown description — CAPITAL_CODE_MAP filters summary labels
 
       const amount = col6 !== 0 ? col6 : col4 * col5;
       if (amount === 0) continue;
@@ -382,10 +384,21 @@ function parseBudgetSheet(ws: ExcelJS.Worksheet): ParsedLineItem[] {
 async function run() {
   const args = process.argv.slice(2);
   const dryRun = args.includes('--dry-run');
+
   const tenantArg = args.find((a) => a.startsWith('--tenant-id='));
-  const tenantId = tenantArg ? parseInt(tenantArg.split('=')[1], 10) : 1;
+  const tenantIdRaw = tenantArg ? parseInt(tenantArg.split('=')[1], 10) : 1;
+  if (isNaN(tenantIdRaw) || tenantIdRaw <= 0) {
+    console.error('  ✗ --tenant-id must be a positive integer');
+    process.exit(1);
+  }
+  const tenantId = tenantIdRaw;
+
   const onlyArg = args.find((a) => a.startsWith('--only='));
   const onlyGroupId = onlyArg ? parseInt(onlyArg.split('=')[1], 10) : null;
+  if (onlyGroupId !== null && (isNaN(onlyGroupId) || onlyGroupId <= 0)) {
+    console.error('  ✗ --only must be a positive integer');
+    process.exit(1);
+  }
 
   console.log(`📊 Budget import 2027 | tenant=${tenantId} | dry-run=${dryRun}`);
   if (onlyGroupId) console.log(`   → Filtering to groupId=${onlyGroupId}`);
@@ -396,6 +409,7 @@ async function run() {
   const conn = app.get(Connection);
   const budgetRepo = conn.getRepository(Budget);
   const lineItemRepo = conn.getRepository(BudgetLineItem);
+  const groupRepo = conn.getRepository(Group);
 
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.readFile(EXCEL_PATH);
@@ -405,6 +419,27 @@ async function run() {
   const locations = Object.entries(LOCATION_SHEET_MAP)
     .map(([gid, sheet]) => ({ groupId: parseInt(gid, 10), sheet }))
     .filter((e) => !onlyGroupId || e.groupId === onlyGroupId);
+
+  // Verify all group IDs belong to the target tenant before importing anything
+  const locationGroupIds = locations.map((l) => l.groupId);
+  const ownedGroups = await groupRepo.find({
+    where: { id: In(locationGroupIds), tenant: { id: tenantId } },
+    select: ['id'],
+  });
+  const ownedGroupIds = new Set(ownedGroups.map((g) => g.id));
+  const unownedGroupIds = locationGroupIds.filter(
+    (id) => !ownedGroupIds.has(id),
+  );
+  if (unownedGroupIds.length > 0) {
+    console.error(
+      `  ✗ Group IDs [${unownedGroupIds.join(
+        ', ',
+      )}] do not belong to tenant ${tenantId}.`,
+    );
+    console.error('  Aborting — check LOCATION_SHEET_MAP or use --tenant-id.');
+    await app.close();
+    process.exit(1);
+  }
 
   let created = 0;
   let skipped = 0;
@@ -450,31 +485,33 @@ async function run() {
     );
 
     if (!dryRun) {
-      const budget = new Budget();
-      budget.tenant = { id: tenantId } as Tenant;
-      budget.groupId = groupId;
-      budget.fiscalYear = FISCAL_YEAR;
-      budget.fiscalYearStartMonth = 1;
-      budget.currency = 'UGX';
-      budget.status = BudgetStatus.DRAFT;
+      await conn.transaction(async (manager) => {
+        const budget = new Budget();
+        budget.tenant = { id: tenantId } as Tenant;
+        budget.groupId = groupId;
+        budget.fiscalYear = FISCAL_YEAR;
+        budget.fiscalYearStartMonth = 1;
+        budget.currency = 'UGX';
+        budget.status = BudgetStatus.DRAFT;
 
-      const savedBudget = await budgetRepo.save(budget);
+        const savedBudget = await manager.save(budget);
 
-      const lineItems = items.map((item, idx) => {
-        const li = new BudgetLineItem();
-        li.budget = savedBudget;
-        li.accountCode = item.accountCode;
-        li.description = item.description;
-        li.unitType = item.unitType;
-        li.quantity = item.quantity;
-        li.unitCost = item.unitCost;
-        li.budgetedAmount = item.budgetedAmount;
-        li.assumptions = item.assumptions;
-        li.sortOrder = idx;
-        return li;
+        const lineItems = items.map((item, idx) => {
+          const li = new BudgetLineItem();
+          li.budget = savedBudget;
+          li.accountCode = item.accountCode;
+          li.description = item.description;
+          li.unitType = item.unitType;
+          li.quantity = item.quantity;
+          li.unitCost = item.unitCost;
+          li.budgetedAmount = item.budgetedAmount;
+          li.assumptions = item.assumptions;
+          li.sortOrder = idx;
+          return li;
+        });
+
+        await manager.save(lineItems);
       });
-
-      await lineItemRepo.save(lineItems);
     }
 
     created++;

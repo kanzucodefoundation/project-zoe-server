@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Connection, In, Repository } from 'typeorm';
+import { Connection, In, Like, Not, Repository } from 'typeorm';
 import { Budget } from './entities/budget.entity';
 import { BudgetLineItem } from './entities/budget-line-item.entity';
 import { FundRequisition } from './entities/fund-requisition.entity';
@@ -153,17 +153,34 @@ export class FinanceOverviewService {
       });
     }
 
+    // Include any budgets/requisitions belonging directly to the queried group
+    const ownFinancials = await this.computeFinancials(tenantId, [groupId]);
+
+    const combineOldest = (a: number | null, b: number | null) => {
+      if (a === null) return b;
+      if (b === null) return a;
+      return Math.max(a, b);
+    };
+
     const totals: GroupOverviewTotals = {
-      budget: rows.reduce((s, r) => s + r.budget, 0),
-      disbursed: rows.reduce((s, r) => s + r.disbursed, 0),
-      accounted: rows.reduce((s, r) => s + r.accounted, 0),
-      variance: rows.reduce((s, r) => s + r.variance, 0),
-      openAdvances: rows.reduce((s, r) => s + r.openAdvances, 0),
-      oldestOpenAdvanceDays: rows.reduce<number | null>((oldest, r) => {
-        if (r.oldestOpenAdvanceDays === null) return oldest;
-        if (oldest === null) return r.oldestOpenAdvanceDays;
-        return Math.max(oldest, r.oldestOpenAdvanceDays);
-      }, null),
+      budget: rows.reduce((s, r) => s + r.budget, 0) + ownFinancials.budget,
+      disbursed:
+        rows.reduce((s, r) => s + r.disbursed, 0) + ownFinancials.disbursed,
+      accounted:
+        rows.reduce((s, r) => s + r.accounted, 0) + ownFinancials.accounted,
+      variance:
+        rows.reduce((s, r) => s + r.variance, 0) +
+        (ownFinancials.budget - ownFinancials.disbursed),
+      openAdvances:
+        rows.reduce((s, r) => s + r.openAdvances, 0) +
+        ownFinancials.openAdvances,
+      oldestOpenAdvanceDays: combineOldest(
+        rows.reduce<number | null>(
+          (oldest, r) => combineOldest(oldest, r.oldestOpenAdvanceDays),
+          null,
+        ),
+        ownFinancials.oldestOpenAdvanceDays,
+      ),
       pendingMyAction: rows.reduce((s, r) => s + r.pendingMyAction, 0),
     };
 
@@ -244,7 +261,10 @@ export class FinanceOverviewService {
     let totalBudget = 0;
     if (relevantBudgetIds.length > 0) {
       const lineItems = await this.lineItemRepo.find({
-        where: { budget: { id: In(relevantBudgetIds) } },
+        where: {
+          budget: { id: In(relevantBudgetIds) },
+          accountCode: Not(Like('Y%')), // exclude income (Y-codes) from expenditure total
+        },
       });
       totalBudget = lineItems.reduce(
         (sum, li) => sum + Number(li.budgetedAmount),
@@ -261,18 +281,24 @@ export class FinanceOverviewService {
       },
     });
 
-    const disbursed = requisitions.reduce(
-      (sum, r) => sum + Number(r.amountDue),
-      0,
-    );
-    const accounted = requisitions
-      .filter((r) => r.status === RequisitionStatus.CLOSED)
-      .reduce((sum, r) => sum + Number(r.amountDue), 0);
-
+    // Open advances: all DISBURSED regardless of fiscal year
     const openReqs = requisitions.filter(
       (r) => r.status === RequisitionStatus.DISBURSED,
     );
     const openAdvances = openReqs.length;
+
+    // Variance metrics: scope to the same fiscal year as the latest approved budget per group
+    const periodReqs = requisitions.filter((r) => {
+      const budgetYear = latestFiscalYearByGroup.get(r.groupId);
+      return budgetYear === undefined || r.fiscalYear === budgetYear;
+    });
+    const disbursed = periodReqs.reduce(
+      (sum, r) => sum + Number(r.amountDue),
+      0,
+    );
+    const accounted = periodReqs
+      .filter((r) => r.status === RequisitionStatus.CLOSED)
+      .reduce((sum, r) => sum + Number(r.amountDue), 0);
 
     let oldestOpenAdvanceDays: number | null = null;
     if (openReqs.length > 0) {
