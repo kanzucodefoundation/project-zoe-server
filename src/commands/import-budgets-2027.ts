@@ -44,11 +44,8 @@ const FISCAL_YEAR = 2027;
  * Only "Details" sheets are included; Summary sheets are skipped.
  *
  * Missing from this map (no sheet found, or no matching group ID):
- *   15  WH Kalagi          → no budget sheet in workbook
  *   31  WH Mukono Central  → no budget sheet in workbook
  *   43  WH Kungu           → no budget sheet in workbook
- *   45  WH Namafresh       → no budget sheet in workbook
- *   WH Kitetika            → sheet exists but group ID unresolved in Names sheet
  *   WH Nagalama            → sheet exists but group not found in Groups lookup
  *   WH Kiwanga (49)        → sheet exists but all expenditure amounts are 0
  */
@@ -60,6 +57,7 @@ const LOCATION_SHEET_MAP: Record<number, string> = {
   10: 'WH MUKONO 2027 Budget Details ',
   11: 'WH Mukono City Budget Details 2',
   13: 'WH NTAWO Budget Detail 2027',
+  15: 'Sheet6_conflict2091763134',
   16: 'WH KIJABIJJO - 2027 ',
   17: 'WH KITUKUTWE - 2027 Budget Deta',
   18: 'WH NABUSUGWE - 2027 ',
@@ -81,6 +79,7 @@ const LOCATION_SHEET_MAP: Record<number, string> = {
   40: 'WHBuwambo - 2027 Budget Details',
   42: 'WH Kitikifumba - 2027 Budget De',
   44: '44. WHMawandaRoad',
+  45: 'WH Namafresh - 2027 Budget',
   46: 'WH SEETA MAGERE 2027 Budget Det',
   48: 'WH Bweyogerere 2027',
   50: 'WH Misindye 2027',
@@ -89,6 +88,7 @@ const LOCATION_SHEET_MAP: Record<number, string> = {
   53: 'WH Seeta 2027',
   54: 'WH Bulindo 2027',
   164: 'WH MASANAFU ',
+  537: 'WH Kitetika ',
 };
 
 // ---------------------------------------------------------------------------
