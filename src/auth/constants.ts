@@ -31,6 +31,9 @@ export const appPermissions = {
   roleFinanceView: 'FINANCE_VIEW',
   roleFinanceEdit: 'FINANCE_EDIT',
 
+  roleBudgetView: 'BUDGET_VIEW',
+  roleBudgetEdit: 'BUDGET_EDIT',
+
   roleTaskView: 'TASK_VIEW',
   roleTaskEdit: 'TASK_EDIT',
 
