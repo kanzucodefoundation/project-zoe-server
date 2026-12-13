@@ -9,6 +9,7 @@ import {
   PrimaryGeneratedColumn,
 } from 'typeorm';
 import { Tenant } from '../../tenants/entities/tenant.entity';
+import Group from '../../groups/entities/group.entity';
 import { FundRequisition } from './fund-requisition.entity';
 import { AccountabilityLineItem } from './accountability-line-item.entity';
 import { AccountabilityStatus } from '../enums/accountability.enum';
@@ -28,6 +29,9 @@ export class FundAccountability {
   @OneToOne(() => FundRequisition)
   @JoinColumn({ name: 'requisitionId' })
   requisition: FundRequisition;
+
+  @ManyToOne(() => Group, { nullable: false, onDelete: 'RESTRICT' })
+  group: Group;
 
   @Column()
   groupId: number;

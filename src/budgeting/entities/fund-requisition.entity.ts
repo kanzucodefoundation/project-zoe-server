@@ -7,6 +7,7 @@ import {
   PrimaryGeneratedColumn,
 } from 'typeorm';
 import { Tenant } from '../../tenants/entities/tenant.entity';
+import Group from '../../groups/entities/group.entity';
 import { RequisitionStatus } from '../enums/requisition.enum';
 import { RequisitionLineItem } from './requisition-line-item.entity';
 import { Budget } from './budget.entity';
@@ -27,6 +28,9 @@ export class FundRequisition {
 
   @Column({ nullable: true })
   budgetId: number;
+
+  @ManyToOne(() => Group, { nullable: false, onDelete: 'RESTRICT' })
+  group: Group;
 
   @Column()
   groupId: number;

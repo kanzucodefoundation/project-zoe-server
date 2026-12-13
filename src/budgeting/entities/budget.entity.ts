@@ -7,6 +7,7 @@ import {
   PrimaryGeneratedColumn,
 } from 'typeorm';
 import { Tenant } from '../../tenants/entities/tenant.entity';
+import Group from '../../groups/entities/group.entity';
 import { BudgetStatus } from '../enums/budget.enum';
 import { BudgetLineItem } from './budget-line-item.entity';
 
@@ -18,6 +19,9 @@ export class Budget {
 
   @ManyToOne(() => Tenant, { nullable: false })
   tenant: Tenant;
+
+  @ManyToOne(() => Group, { nullable: false, onDelete: 'RESTRICT' })
+  group: Group;
 
   @Column()
   groupId: number;
