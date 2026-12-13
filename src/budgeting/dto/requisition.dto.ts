@@ -1,5 +1,6 @@
 import {
   IsDateString,
+  IsEnum,
   IsInt,
   IsNotEmpty,
   IsNumber,
@@ -9,6 +10,7 @@ import {
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { RequisitionStatus } from '../enums/requisition.enum';
 
 export class CreateRequisitionLineItemDto {
   @ApiProperty()
@@ -123,8 +125,8 @@ export class SearchRequisitionDto {
   @Type(() => Number)
   fiscalYear?: number;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ enum: RequisitionStatus })
   @IsOptional()
-  @IsString()
-  status?: string;
+  @IsEnum(RequisitionStatus)
+  status?: RequisitionStatus;
 }
