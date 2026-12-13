@@ -81,16 +81,6 @@ export class FinanceOverviewService {
       order: { name: 'ASC' },
     });
 
-    const zeroTotals: GroupOverviewTotals = {
-      budget: 0,
-      disbursed: 0,
-      accounted: 0,
-      variance: 0,
-      openAdvances: 0,
-      oldestOpenAdvanceDays: null,
-      pendingMyAction: 0,
-    };
-
     if (children.length === 0) {
       // Leaf node — return requisition detail for this group directly
       const leafRequisitions = await this.requisitionRepo.find({
@@ -98,13 +88,19 @@ export class FinanceOverviewService {
         relations: ['lineItems'],
         order: { fiscalYear: 'DESC', requisitionNumber: 'ASC' },
       });
+      const leafFinancials = await this.computeFinancials(tenantId, [groupId]);
+      const leafTotals: GroupOverviewTotals = {
+        ...leafFinancials,
+        variance: leafFinancials.budget - leafFinancials.disbursed,
+        pendingMyAction: 0,
+      };
       return {
         groupId,
         groupName: group.name,
         isLeaf: true,
         rows: [],
         leafRequisitions,
-        totals: zeroTotals,
+        totals: leafTotals,
       };
     }
 
@@ -151,6 +147,40 @@ export class FinanceOverviewService {
         oldestOpenAdvanceDays,
         pendingMyAction,
       });
+    }
+
+    // If every child row has no financial data in its subtree, this group is
+    // the financial leaf — budget records live here, not below. Fall back to
+    // requisition detail view rather than showing an all-zero table.
+    const isFinanciallyEmpty = rows.every(
+      (r) =>
+        r.budget === 0 &&
+        r.disbursed === 0 &&
+        r.accounted === 0 &&
+        r.openAdvances === 0 &&
+        r.pendingMyAction === 0,
+    );
+
+    if (isFinanciallyEmpty) {
+      const leafRequisitions = await this.requisitionRepo.find({
+        where: { tenant: { id: tenantId }, groupId },
+        relations: ['lineItems'],
+        order: { fiscalYear: 'DESC', requisitionNumber: 'ASC' },
+      });
+      const leafFinancials = await this.computeFinancials(tenantId, [groupId]);
+      const leafTotals: GroupOverviewTotals = {
+        ...leafFinancials,
+        variance: leafFinancials.budget - leafFinancials.disbursed,
+        pendingMyAction: 0,
+      };
+      return {
+        groupId,
+        groupName: group.name,
+        isLeaf: true,
+        rows: [],
+        leafRequisitions,
+        totals: leafTotals,
+      };
     }
 
     // Include any budgets/requisitions belonging directly to the queried group
@@ -281,24 +311,25 @@ export class FinanceOverviewService {
       },
     });
 
-    // Open advances: all DISBURSED regardless of fiscal year
+    // Scope budget comparison to the same fiscal year as the latest approved budget.
+    // Open advances are tracked across all years — an outstanding advance is
+    // outstanding regardless of which year's budget it came from.
+    const inBudgetFiscalYear = requisitions.filter(
+      (r) => latestFiscalYearByGroup.get(r.groupId) === r.fiscalYear,
+    );
+
+    const disbursed = inBudgetFiscalYear.reduce(
+      (sum, r) => sum + Number(r.amountDue),
+      0,
+    );
+    const accounted = inBudgetFiscalYear
+      .filter((r) => r.status === RequisitionStatus.CLOSED)
+      .reduce((sum, r) => sum + Number(r.amountDue), 0);
+
     const openReqs = requisitions.filter(
       (r) => r.status === RequisitionStatus.DISBURSED,
     );
     const openAdvances = openReqs.length;
-
-    // Variance metrics: scope to the same fiscal year as the latest approved budget per group
-    const periodReqs = requisitions.filter((r) => {
-      const budgetYear = latestFiscalYearByGroup.get(r.groupId);
-      return budgetYear === undefined || r.fiscalYear === budgetYear;
-    });
-    const disbursed = periodReqs.reduce(
-      (sum, r) => sum + Number(r.amountDue),
-      0,
-    );
-    const accounted = periodReqs
-      .filter((r) => r.status === RequisitionStatus.CLOSED)
-      .reduce((sum, r) => sum + Number(r.amountDue), 0);
 
     let oldestOpenAdvanceDays: number | null = null;
     if (openReqs.length > 0) {

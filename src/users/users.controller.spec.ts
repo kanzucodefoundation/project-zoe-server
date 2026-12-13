@@ -56,6 +56,10 @@ describe('Users Controller', () => {
     revoke: jest.fn(),
   };
 
+  const mockGroupsService = {
+    getGroupsByMembership: jest.fn().mockResolvedValue([]),
+  };
+
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [UsersController],
@@ -66,7 +70,7 @@ describe('Users Controller', () => {
       .overrideProvider(UserApiKeyService)
       .useValue(mockApiKeyService)
       .overrideProvider(GroupsService)
-      .useValue({ getGroupsByMembership: jest.fn().mockResolvedValue([]) })
+      .useValue(mockGroupsService)
       .compile();
 
     controller = module.get<UsersController>(UsersController);

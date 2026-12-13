@@ -5,15 +5,23 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { Connection, Repository } from 'typeorm';
+import { Connection, In, Repository } from 'typeorm';
 import { Budget } from './entities/budget.entity';
 import { BudgetLineItem } from './entities/budget-line-item.entity';
+import Group from '../groups/entities/group.entity';
 import { BudgetStatus } from './enums/budget.enum';
 import {
+  BudgetDisplayResponse,
+  BudgetGapEntry,
+  BudgetGapsQueryDto,
   CreateBudgetDto,
   SearchBudgetDto,
   UpdateBudgetDto,
 } from './dto/budget.dto';
+import { ChartOfAccount } from '../chart-of-accounts/entities/chart-of-account.entity';
+import { CoaType } from '../chart-of-accounts/enums/coa-type.enum';
+import { GroupPermissionsService } from '../groups/services/group-permissions.service';
+import { GroupCategoryPurpose } from '../groups/enums/groups';
 import { TenantContext } from '../shared/tenant/tenant-context';
 import { Tenant } from '../tenants/entities/tenant.entity';
 import { AuditLogService } from '../audit/audit.service';
@@ -29,6 +37,8 @@ import { IBudgetPlugin } from '../finance/interfaces/budget-plugin.interface';
 export class BudgetService {
   private readonly budgetRepo: Repository<Budget>;
   private readonly lineItemRepo: Repository<BudgetLineItem>;
+  private readonly groupRepo: Repository<Group>;
+  private readonly coaRepo: Repository<ChartOfAccount>;
   private readonly logger = new Logger(BudgetService.name);
   private plugin: IBudgetPlugin | null = null;
 
@@ -37,9 +47,12 @@ export class BudgetService {
     private readonly tenantContext: TenantContext,
     private readonly auditLog: AuditLogService,
     private readonly makerChecker: MakerCheckerService,
+    private readonly groupPermissions: GroupPermissionsService,
   ) {
     this.budgetRepo = connection.getRepository(Budget);
     this.lineItemRepo = connection.getRepository(BudgetLineItem);
+    this.groupRepo = connection.getRepository(Group);
+    this.coaRepo = connection.getRepository(ChartOfAccount);
   }
 
   registerPlugin(plugin: IBudgetPlugin): void {
@@ -93,13 +106,110 @@ export class BudgetService {
     return this.findOne(saved.id);
   }
 
-  async findAll(dto: SearchBudgetDto): Promise<Budget[]> {
+  async findAll(
+    dto: SearchBudgetDto,
+    user: any,
+  ): Promise<Array<Budget & { groupName: string | null }>> {
     const tenantId = this.tenantContext.requireTenant();
-    const where: any = { tenant: { id: tenantId } };
-    if (dto.groupId) where.groupId = dto.groupId;
+
+    const accessibleIds = await this.getAccessibleLocationGroupIds(user);
+    if (accessibleIds.length === 0) return [];
+
+    const scopedGroupIds = dto.groupId
+      ? accessibleIds.filter((id) => id === dto.groupId)
+      : accessibleIds;
+    if (scopedGroupIds.length === 0) return [];
+
+    const where: any = {
+      tenant: { id: tenantId },
+      groupId: In(scopedGroupIds),
+    };
     if (dto.fiscalYear) where.fiscalYear = dto.fiscalYear;
     if (dto.status) where.status = dto.status;
-    return this.budgetRepo.find({ where, order: { fiscalYear: 'DESC' } });
+
+    const budgets = await this.budgetRepo.find({
+      where,
+      order: { fiscalYear: 'DESC' },
+    });
+
+    const groupIds = [...new Set(budgets.map((b) => b.groupId))];
+    const groups =
+      groupIds.length > 0
+        ? await this.groupRepo.find({
+            where: { id: In(groupIds), tenant: { id: tenantId } },
+            select: ['id', 'name'],
+          })
+        : [];
+    const nameMap = new Map(groups.map((g) => [g.id, g.name]));
+
+    return budgets.map((b) => ({
+      ...b,
+      groupName: nameMap.get(b.groupId) ?? null,
+    }));
+  }
+
+  async findGaps(
+    dto: BudgetGapsQueryDto,
+    user: any,
+  ): Promise<BudgetGapEntry[]> {
+    const tenantId = this.tenantContext.requireTenant();
+
+    const locationGroups =
+      await this.getAccessibleLocationGroupsWithNames(user);
+    if (locationGroups.length === 0) return [];
+
+    const locationGroupIds = locationGroups.map((g) => g.id);
+
+    const budgetedGroupIds = new Set(
+      (
+        await this.budgetRepo.find({
+          where: {
+            tenant: { id: tenantId },
+            groupId: In(locationGroupIds),
+            fiscalYear: dto.fiscalYear,
+          },
+          select: ['groupId'],
+        })
+      ).map((b) => b.groupId),
+    );
+
+    return locationGroups
+      .filter((g) => !budgetedGroupIds.has(g.id))
+      .map((g) => ({ groupId: g.id, groupName: g.name }))
+      .sort((a, b) => a.groupName.localeCompare(b.groupName));
+  }
+
+  private async getAccessibleLocationGroupIds(user: any): Promise<number[]> {
+    const groups = await this.getAccessibleLocationGroupsWithNames(user);
+    return groups.map((g) => g.id);
+  }
+
+  private async getAccessibleLocationGroupsWithNames(
+    user: any,
+  ): Promise<Array<{ id: number; name: string }>> {
+    const tenantId = this.tenantContext.requireTenant();
+    const accessibleGroupIds =
+      await this.groupPermissions.getAccessibleGroupIds(user);
+
+    // null means admin — all groups accessible; [] means no access
+    if (accessibleGroupIds !== null && accessibleGroupIds.length === 0)
+      return [];
+
+    const whereClause: any = {
+      tenant: { id: tenantId },
+      category: { purpose: GroupCategoryPurpose.LOCATION },
+    };
+    if (accessibleGroupIds !== null) {
+      whereClause.id = In(accessibleGroupIds);
+    }
+
+    const locationGroups = await this.groupRepo.find({
+      where: whereClause,
+      relations: ['category'],
+      select: ['id', 'name'],
+    });
+
+    return locationGroups.map((g) => ({ id: g.id, name: g.name }));
   }
 
   async findOne(id: number): Promise<Budget> {
@@ -111,6 +221,92 @@ export class BudgetService {
     });
     if (!budget) throw new NotFoundException(`Budget #${id} not found`);
     return budget;
+  }
+
+  async findOneDisplay(id: number): Promise<BudgetDisplayResponse> {
+    const budget = await this.findOne(id);
+    const tenantId = this.tenantContext.requireTenant();
+
+    const codes = [
+      ...new Set((budget.lineItems ?? []).map((li) => li.accountCode)),
+    ];
+    const coaRows =
+      codes.length > 0
+        ? await this.coaRepo.find({
+            where: { tenant: { id: tenantId }, code: In(codes) },
+            select: ['code', 'name', 'type'],
+          })
+        : [];
+    const coaMap = new Map(coaRows.map((r) => [r.code, r]));
+
+    const incomeItems: BudgetLineItem[] = [];
+    const operationalItems: BudgetLineItem[] = [];
+    const capexItems: BudgetLineItem[] = [];
+
+    for (const li of budget.lineItems ?? []) {
+      const coa = coaMap.get(li.accountCode);
+      if (coa?.type === CoaType.INCOME) {
+        incomeItems.push(li);
+      } else if (coa?.type === CoaType.ASSET) {
+        capexItems.push(li);
+      } else {
+        operationalItems.push(li);
+      }
+    }
+
+    const toDisplay = (items: BudgetLineItem[]) =>
+      items.map((li) => ({
+        id: li.id,
+        accountCode: li.accountCode,
+        accountName: coaMap.get(li.accountCode)?.name ?? null,
+        description: li.description,
+        unitType: li.unitType,
+        quantity: li.quantity,
+        unitCost: li.unitCost,
+        budgetedAmount: Number(li.budgetedAmount),
+        assumptions: li.assumptions,
+        expectedMonth: li.expectedMonth,
+        sortOrder: li.sortOrder,
+      }));
+
+    const sum = (items: BudgetLineItem[]) =>
+      items.reduce((acc, li) => acc + Number(li.budgetedAmount), 0);
+
+    const incomeSubtotal = sum(incomeItems);
+    const operationalSubtotal = sum(operationalItems);
+    const capexSubtotal = sum(capexItems);
+    const expenditureTotal = operationalSubtotal + capexSubtotal;
+
+    const group = await this.groupRepo.findOne({
+      where: { id: budget.groupId, tenant: { id: tenantId } },
+      select: ['id', 'name'],
+    });
+
+    return {
+      id: budget.id,
+      groupId: budget.groupId,
+      groupName: group?.name ?? null,
+      fiscalYear: budget.fiscalYear,
+      fiscalYearStartMonth: budget.fiscalYearStartMonth,
+      currency: budget.currency,
+      status: budget.status,
+      income: {
+        lineItems: toDisplay(incomeItems),
+        subtotal: incomeSubtotal,
+      },
+      expenditure: {
+        operational: {
+          lineItems: toDisplay(operationalItems),
+          subtotal: operationalSubtotal,
+        },
+        capitalExpenditure: {
+          lineItems: toDisplay(capexItems),
+          subtotal: capexSubtotal,
+        },
+        total: expenditureTotal,
+      },
+      net: incomeSubtotal - expenditureTotal,
+    };
   }
 
   async update(id: number, dto: UpdateBudgetDto, user: any): Promise<Budget> {
