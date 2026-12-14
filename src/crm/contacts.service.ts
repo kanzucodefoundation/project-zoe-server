@@ -37,7 +37,7 @@ import { hasNoValue, hasValue } from 'src/utils/validation';
 import Address from './entities/address.entity';
 import { User } from '../users/entities/user.entity';
 import GroupMembership from '../groups/entities/groupMembership.entity';
-import { GroupRole } from '../groups/enums/groupRole';
+import { MembershipType } from '../groups/enums/membership-type.enum';
 import { roleAdmin } from '../auth/constants';
 import ContactListDto from './dto/contact-list.dto';
 import Group from '../groups/entities/group.entity';
@@ -495,7 +495,7 @@ export class ContactsService {
           await this.groupsMembershipService.create({
             groupId: assignment.id,
             members: [savedContact.id],
-            role: assignment.role || GroupRole.Member,
+            role: assignment.role || MembershipType.Member,
           });
 
           this.logger.business(
@@ -508,7 +508,7 @@ export class ContactsService {
               resourceId: savedContact.id,
               metadata: {
                 groupId: assignment.id,
-                role: assignment.role || GroupRole.Member,
+                role: assignment.role || MembershipType.Member,
                 targetContactId: savedContact.id,
               },
             },
@@ -521,7 +521,7 @@ export class ContactsService {
             resourceId: savedContact.id,
             metadata: {
               groupId: assignment.id,
-              role: assignment.role || GroupRole.Member,
+              role: assignment.role || MembershipType.Member,
               targetContactId: savedContact.id,
               stage: 'group_membership_assignment',
             },
@@ -630,7 +630,7 @@ export class ContactsService {
         // Phone/address upserts, email mutation, and the linked User sync must
         // all roll back together with the contact save on any collision error.
         const savedContact = await this.connection.transaction(
-          async(manager) => {
+          async (manager) => {
             if (data.phones) {
               await this.updatePhonesEfficiently(
                 existingContact,
@@ -713,7 +713,7 @@ export class ContactsService {
    */
   private async handleGroupMembershipsUpdate(
     contact: Contact,
-    newGroups: Array<{ id: number; role?: GroupRole }>,
+    newGroups: Array<{ id: number; role?: MembershipType }>,
     request?: any,
   ): Promise<void> {
     try {
@@ -732,7 +732,7 @@ export class ContactsService {
             newGroupsCount: newGroups.length,
             newGroups: newGroups.map((g) => ({
               groupId: g.id,
-              role: g.role || GroupRole.Member,
+              role: g.role || MembershipType.Member,
             })),
             currentMembershipsCount: currentMemberships.length,
           },
@@ -776,7 +776,7 @@ export class ContactsService {
         const currentMembership = activeMemberships.find(
           (m) => m.groupId === g.id,
         );
-        return currentMembership && currentMembership.role !== g.role;
+        return currentMembership && currentMembership.membershipType !== g.role;
       });
 
       this.logger.business('log', 'Group membership changes calculated', {
@@ -801,7 +801,7 @@ export class ContactsService {
           metadata: {
             membershipId: membership.id,
             groupId: membership.groupId,
-            oldRole: membership.role,
+            oldRole: membership.membershipType,
           },
         });
 
@@ -831,7 +831,7 @@ export class ContactsService {
           metadata: {
             membershipId: currentMembership.id,
             groupId: groupUpdate.id,
-            oldRole: currentMembership.role,
+            oldRole: currentMembership.membershipType,
             newRole: newRole,
           },
         });
@@ -839,14 +839,14 @@ export class ContactsService {
         await this.membershipRepository
           .createQueryBuilder()
           .update(GroupMembership)
-          .set({ role: newRole })
+          .set({ membershipType: newRole })
           .where('id = :id', { id: currentMembership.id })
           .execute();
       }
 
       // Add new group memberships
       for (const groupToAdd of groupsToAdd) {
-        const targetRole = groupToAdd.role || GroupRole.Member;
+        const targetRole = groupToAdd.role || MembershipType.Member;
 
         // Check if there's an inactive membership for this group we can reactivate
         const inactiveMembership = currentMemberships.find(
@@ -871,7 +871,7 @@ export class ContactsService {
             .update(GroupMembership)
             .set({
               isActive: true,
-              role: targetRole,
+              membershipType: targetRole,
               leftAt: null,
               joinedAt: () => 'CURRENT_TIMESTAMP',
             })
@@ -938,7 +938,7 @@ export class ContactsService {
   private async handleGroupMembershipUpdate(
     contact: Contact,
     newGroupId: number | null,
-    newRole?: GroupRole,
+    newRole?: MembershipType,
     request?: any,
   ): Promise<void> {
     try {
@@ -952,7 +952,7 @@ export class ContactsService {
         resourceId: contactId,
         metadata: {
           newGroupId,
-          newRole: newRole || GroupRole.Member,
+          newRole: newRole || MembershipType.Member,
           currentMembershipsCount: currentMemberships.length,
         },
       });
@@ -989,7 +989,7 @@ export class ContactsService {
         return;
       }
 
-      const targetRole = newRole || GroupRole.Member;
+      const targetRole = newRole || MembershipType.Member;
 
       // Get current active membership (only consider active ones)
       const activeMemberships = currentMemberships.filter(
@@ -1002,7 +1002,7 @@ export class ContactsService {
         // Check if this is the same group
         if (currentMembership.groupId === newGroupId) {
           // Same group - just update role if different
-          if (currentMembership.role !== targetRole) {
+          if (currentMembership.membershipType !== targetRole) {
             this.logger.business('log', 'Updating role in same group', {
               operation: 'updateContact',
               userId: request?.user?.id,
@@ -1011,7 +1011,7 @@ export class ContactsService {
               metadata: {
                 membershipId: currentMembership.id,
                 groupId: newGroupId,
-                oldRole: currentMembership.role,
+                oldRole: currentMembership.membershipType,
                 newRole: targetRole,
               },
             });
@@ -1019,7 +1019,7 @@ export class ContactsService {
             await this.membershipRepository
               .createQueryBuilder()
               .update(GroupMembership)
-              .set({ role: targetRole })
+              .set({ membershipType: targetRole })
               .where('id = :id', { id: currentMembership.id })
               .execute();
           } else {
@@ -1097,7 +1097,7 @@ export class ContactsService {
               .update(GroupMembership)
               .set({
                 isActive: true,
-                role: targetRole,
+                membershipType: targetRole,
                 leftAt: null,
                 joinedAt: () => 'CURRENT_TIMESTAMP',
               })
@@ -1181,7 +1181,7 @@ export class ContactsService {
             .update(GroupMembership)
             .set({
               isActive: true,
-              role: targetRole,
+              membershipType: targetRole,
               leftAt: null,
               joinedAt: () => 'CURRENT_TIMESTAMP',
             })
@@ -1330,7 +1330,7 @@ export class ContactsService {
         // and the linked User update must all roll back together with the
         // contact save on any collision error.
         const savedContact = await this.connection.transaction(
-          async(manager) => {
+          async (manager) => {
             if (data.phones) {
               await this.updatePhonesEfficiently(
                 existingContact,
@@ -1551,7 +1551,10 @@ export class ContactsService {
         Logger.log('Invalid group data');
       }
       const leader = await this.membershipRepository.findOne({
-        where: { groupId: closestGroup.id, role: GroupRole.Leader },
+        where: {
+          groupId: closestGroup.id,
+          membershipType: MembershipType.Leader,
+        },
         relations: { contact: { person: true, emails: true } },
       });
       if (leader) {
@@ -1969,7 +1972,7 @@ export class ContactsService {
       const memberships = await this.membershipRepository.find({
         where: {
           contactId: user.contactId,
-          role: GroupRole.Leader,
+          membershipType: MembershipType.Leader,
           isActive: true,
         },
         select: ['groupId'],

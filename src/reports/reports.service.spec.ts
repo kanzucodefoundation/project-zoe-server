@@ -18,7 +18,7 @@ import { User } from '../users/entities/user.entity';
 import { ReportField } from './entities/report.field.entity';
 import GroupMembership from '../groups/entities/groupMembership.entity';
 import Group from '../groups/entities/group.entity';
-import { GroupRole } from '../groups/enums/groupRole';
+import { MembershipType } from '../groups/enums/membership-type.enum';
 import { NotificationsService } from '../notifications/notifications.service';
 
 jest.mock('src/utils/mailer', () => ({

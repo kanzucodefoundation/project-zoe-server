@@ -18,7 +18,7 @@ import GroupMembership from '../groups/entities/groupMembership.entity';
 import Group from '../groups/entities/group.entity';
 import GroupMembershipRequest from '../groups/entities/groupMembershipRequest.entity';
 import { Tenant } from '../tenants/entities/tenant.entity';
-import { GroupRole } from '../groups/enums/groupRole';
+import { MembershipType } from '../groups/enums/membership-type.enum';
 import { User } from '../users/entities/user.entity';
 
 describe('ContactsService', () => {
@@ -170,39 +170,61 @@ describe('ContactsService', () => {
 
     it('leaves an existing LEADER membership untouched when the caller omits its role', async () => {
       const contact = buildContact([
-        { id: 10, groupId: 100, role: GroupRole.Leader, isActive: true },
-        { id: 11, groupId: 200, role: GroupRole.Member, isActive: true },
+        {
+          id: 10,
+          groupId: 100,
+          membershipType: MembershipType.Leader,
+          isActive: true,
+        },
+        {
+          id: 11,
+          groupId: 200,
+          membershipType: MembershipType.Member,
+          isActive: true,
+        },
       ]);
 
       // Patching e.g. firstName re-sends the current groups without roles
       await invoke(contact, [{ id: 100 }, { id: 200 }]);
 
       expect(qbMock.set).not.toHaveBeenCalledWith(
-        expect.objectContaining({ role: expect.anything() }),
+        expect.objectContaining({ membershipType: expect.anything() }),
       );
       expect(groupsMembershipServiceMock.create).not.toHaveBeenCalled();
     });
 
     it('updates the role when the caller explicitly sends a different role', async () => {
       const contact = buildContact([
-        { id: 10, groupId: 100, role: GroupRole.Leader, isActive: true },
+        {
+          id: 10,
+          groupId: 100,
+          membershipType: MembershipType.Leader,
+          isActive: true,
+        },
       ]);
 
-      await invoke(contact, [{ id: 100, role: GroupRole.Member }]);
+      await invoke(contact, [{ id: 100, role: MembershipType.Member }]);
 
-      expect(qbMock.set).toHaveBeenCalledWith({ role: GroupRole.Member });
+      expect(qbMock.set).toHaveBeenCalledWith({
+        membershipType: MembershipType.Member,
+      });
       expect(qbMock.where).toHaveBeenCalledWith('id = :id', { id: 10 });
     });
 
     it('does nothing for a membership whose explicit role matches the current role', async () => {
       const contact = buildContact([
-        { id: 10, groupId: 100, role: GroupRole.Leader, isActive: true },
+        {
+          id: 10,
+          groupId: 100,
+          membershipType: MembershipType.Leader,
+          isActive: true,
+        },
       ]);
 
-      await invoke(contact, [{ id: 100, role: GroupRole.Leader }]);
+      await invoke(contact, [{ id: 100, role: MembershipType.Leader }]);
 
       expect(qbMock.set).not.toHaveBeenCalledWith(
-        expect.objectContaining({ role: expect.anything() }),
+        expect.objectContaining({ membershipType: expect.anything() }),
       );
     });
 
@@ -214,29 +236,39 @@ describe('ContactsService', () => {
       expect(groupsMembershipServiceMock.create).toHaveBeenCalledWith({
         groupId: 300,
         members: [1],
-        role: GroupRole.Member,
+        role: MembershipType.Member,
       });
     });
 
     it('creates a new membership with the explicitly requested role', async () => {
       const contact = buildContact([]);
 
-      await invoke(contact, [{ id: 300, role: GroupRole.Leader }]);
+      await invoke(contact, [{ id: 300, role: MembershipType.Leader }]);
 
       expect(groupsMembershipServiceMock.create).toHaveBeenCalledWith({
         groupId: 300,
         members: [1],
-        role: GroupRole.Leader,
+        role: MembershipType.Leader,
       });
     });
 
     it('deactivates memberships for groups no longer present in the new list', async () => {
       const contact = buildContact([
-        { id: 10, groupId: 100, role: GroupRole.Leader, isActive: true },
-        { id: 11, groupId: 200, role: GroupRole.Member, isActive: true },
+        {
+          id: 10,
+          groupId: 100,
+          membershipType: MembershipType.Leader,
+          isActive: true,
+        },
+        {
+          id: 11,
+          groupId: 200,
+          membershipType: MembershipType.Member,
+          isActive: true,
+        },
       ]);
 
-      await invoke(contact, [{ id: 100, role: GroupRole.Leader }]);
+      await invoke(contact, [{ id: 100, role: MembershipType.Leader }]);
 
       expect(qbMock.set).toHaveBeenCalledWith(
         expect.objectContaining({ isActive: false }),
@@ -246,7 +278,12 @@ describe('ContactsService', () => {
 
     it('throws when no groups are provided', async () => {
       const contact = buildContact([
-        { id: 10, groupId: 100, role: GroupRole.Leader, isActive: true },
+        {
+          id: 10,
+          groupId: 100,
+          membershipType: MembershipType.Leader,
+          isActive: true,
+        },
       ]);
 
       await expect(invoke(contact, [])).rejects.toThrow(

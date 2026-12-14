@@ -14,7 +14,7 @@ import { JwtHelperService } from 'src/auth/jwt-helpers.service';
 import { GoogleService } from 'src/vendor/google.service';
 import { GroupPermissionsService } from 'src/groups/services/group-permissions.service';
 import { GroupsMembershipService } from 'src/groups/services/group-membership.service';
-import { GroupRole } from 'src/groups/enums/groupRole';
+import { MembershipType } from 'src/groups/enums/membership-type.enum';
 import { AppLogger } from 'src/utils/app-logger.service';
 import { TenantContext } from 'src/shared/tenant/tenant-context';
 
@@ -113,7 +113,7 @@ export class SeedService {
       await this.groupMembershipService.create({
         groupId: 1,
         members: [1],
-        role: GroupRole.Leader,
+        role: MembershipType.Leader,
       });
     }
   }

@@ -3,7 +3,7 @@ import { GroupPermissionsService } from './group-permissions.service';
 import { Connection } from 'typeorm';
 import Group from '../entities/group.entity';
 import GroupMembership from '../entities/groupMembership.entity';
-import { GroupRole } from '../enums/groupRole';
+import { MembershipType } from '../enums/membership-type.enum';
 import ClientFriendlyException from '../../shared/exceptions/client-friendly.exception';
 import { roleAdmin } from '../../auth/constants';
 import { TenantContext } from '../../shared/tenant/tenant-context';
@@ -31,7 +31,9 @@ describe('GroupPermissionsService', () => {
       find: jest.fn().mockResolvedValue([]),
     };
 
-    (TenantAwareRepository as jest.Mock).mockImplementation(() => mockGroupRepo);
+    (TenantAwareRepository as jest.Mock).mockImplementation(
+      () => mockGroupRepo,
+    );
 
     mockConnection = {
       getRepository: jest.fn((entity) => {
@@ -80,7 +82,7 @@ describe('GroupPermissionsService', () => {
       expect(mockMembershipRepo.count).toHaveBeenCalledWith({
         where: {
           contactId: regularUser.contactId,
-          role: GroupRole.Leader,
+          membershipType: MembershipType.Leader,
           groupId: 42,
         },
       });
@@ -90,11 +92,11 @@ describe('GroupPermissionsService', () => {
       // Fix 2: Provide a clear parentId chain so the manual while loop resolves ancestors correctly
       const targetGroup = { id: 42, name: 'MC', parentId: 10 } as Group;
       const parentGroup = { id: 10, name: 'Zone', parentId: null } as Group;
-      
+
       mockMembershipRepo.count
         .mockResolvedValueOnce(0) // not a direct leader
         .mockResolvedValueOnce(1); // leads an ancestor
-        
+
       mockGroupRepo.findOne
         .mockResolvedValueOnce(targetGroup) // first hit for target group
         .mockResolvedValueOnce(parentGroup); // second hit for ancestor tracking lookup
@@ -117,7 +119,7 @@ describe('GroupPermissionsService', () => {
       const targetGroup = { id: 42, parentId: 10 } as Group;
       const parentGroup = { id: 10, parentId: null } as Group;
       mockMembershipRepo.count.mockResolvedValue(0);
-      
+
       mockGroupRepo.findOne
         .mockResolvedValueOnce(targetGroup)
         .mockResolvedValueOnce(parentGroup);
@@ -153,7 +155,7 @@ describe('GroupPermissionsService', () => {
         { groupId: 10 },
         { groupId: 20 },
       ]);
-      
+
       // Fix 3: Simulate our new manual child finder (.find returning explicit nested group ids)
       mockGroupRepo.find
         .mockResolvedValueOnce([{ id: 11 }, { id: 12 }]) // children of group 10
@@ -170,7 +172,7 @@ describe('GroupPermissionsService', () => {
         { groupId: 10 },
         { groupId: 20 },
       ]);
-      
+
       // Fix 4: Simulate duplicate children mapping over the manual lookups
       mockGroupRepo.find
         .mockResolvedValueOnce([{ id: 30 }])
@@ -191,24 +193,24 @@ describe('GroupPermissionsService', () => {
   });
 
   describe('getUserIsMemberLeaderGroupIds', () => {
-  it('delegates to getUserGroupIds: excludes Member rows, expands Leader descendants', async () => {
-    // Only Leader rows should reach this query, per getUserGroupIds' where clause;
-    // simulate the DB already filtering to Leader role, plus one Leader group with a child
-    mockMembershipRepo.find.mockResolvedValue([{ groupId: 5 }]); // leader of group 5
-    mockGroupRepo.find.mockResolvedValueOnce([{ id: 50 }]); // group 5 has child 50
+    it('delegates to getUserGroupIds: excludes Member rows, expands Leader descendants', async () => {
+      // Only Leader rows should reach this query, per getUserGroupIds' where clause;
+      // simulate the DB already filtering to Leader role, plus one Leader group with a child
+      mockMembershipRepo.find.mockResolvedValue([{ groupId: 5 }]); // leader of group 5
+      mockGroupRepo.find.mockResolvedValueOnce([{ id: 50 }]); // group 5 has child 50
 
-    const ids = await service.getUserIsMemberLeaderGroupIds(regularUser);
+      const ids = await service.getUserIsMemberLeaderGroupIds(regularUser);
 
-    expect(ids).toEqual(expect.arrayContaining([5, 50]));
-    expect(ids).toHaveLength(2);
-    expect(mockMembershipRepo.find).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({
-          contactId: regularUser.contactId,
-          role: GroupRole.Leader,
+      expect(ids).toEqual(expect.arrayContaining([5, 50]));
+      expect(ids).toHaveLength(2);
+      expect(mockMembershipRepo.find).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            contactId: regularUser.contactId,
+            membershipType: MembershipType.Leader,
+          }),
         }),
-      }),
-    );
+      );
+    });
   });
-});
 });

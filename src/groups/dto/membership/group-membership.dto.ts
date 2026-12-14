@@ -1,4 +1,4 @@
-import { GroupRole } from '../../enums/groupRole';
+import { MembershipType } from '../../enums/membership-type.enum';
 import ComboDto from '../../../shared/dto/combo.dto';
 
 export default class GroupMembershipDto {
@@ -8,7 +8,7 @@ export default class GroupMembershipDto {
   groupId: number;
   contact: ComboDto;
   contactId: number;
-  role: GroupRole;
+  membershipType: MembershipType;
   category?: ComboDto;
   joinedAt?: Date;
   leftAt?: Date;

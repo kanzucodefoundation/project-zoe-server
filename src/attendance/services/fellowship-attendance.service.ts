@@ -25,7 +25,7 @@ import {
 import { RosterSearchDto } from '../dto/check-in.dto';
 import { ContactCategory } from '../../crm/enums/contactCategory';
 import { Gender } from '../../crm/enums/gender';
-import { GroupRole } from '../../groups/enums/groupRole';
+import { MembershipType } from '../../groups/enums/membership-type.enum';
 import { GroupCategoryPurpose } from '../../groups/enums/groups';
 import { ContactStatus } from 'src/crm/enums/contactStatus';
 
@@ -97,7 +97,9 @@ export class FellowshipAttendanceService {
       .andWhere('gm.groupId = :groupId', {
         groupId: schedule.fellowshipGroupId,
       })
-      .andWhere('gm.role = :role', { role: GroupRole.Leader })
+      .andWhere('gm.membershipType = :membershipType', {
+        membershipType: MembershipType.Leader,
+      })
       .andWhere('gm.isActive = true')
       .andWhere('c.purpose = :purpose', {
         purpose: GroupCategoryPurpose.FELLOWSHIP,
@@ -317,7 +319,9 @@ export class FellowshipAttendanceService {
       .innerJoin('gm.group', 'g')
       .innerJoin('g.category', 'c')
       .where('gm.contactId = :contactId', { contactId })
-      .andWhere('gm.role = :role', { role: GroupRole.Leader })
+      .andWhere('gm.membershipType = :membershipType', {
+        membershipType: MembershipType.Leader,
+      })
       .andWhere('gm.isActive = true')
       .andWhere('c.purpose = :purpose', {
         purpose: GroupCategoryPurpose.FELLOWSHIP,
@@ -372,7 +376,9 @@ export class FellowshipAttendanceService {
       .innerJoin('gm.group', 'g')
       .innerJoin('g.category', 'c')
       .where('gm.contactId = :contactId', { contactId })
-      .andWhere('gm.role = :role', { role: GroupRole.Leader })
+      .andWhere('gm.membershipType = :membershipType', {
+        membershipType: MembershipType.Leader,
+      })
       .andWhere('gm.isActive = true')
       .andWhere('c.purpose = :purpose', {
         purpose: GroupCategoryPurpose.FELLOWSHIP,
@@ -437,7 +443,9 @@ export class FellowshipAttendanceService {
       .innerJoin('gm.group', 'g')
       .innerJoin('g.category', 'c')
       .where('gm.contactId = :contactId', { contactId: submitterContactId })
-      .andWhere('gm.role = :role', { role: GroupRole.Leader })
+      .andWhere('gm.membershipType = :membershipType', {
+        membershipType: MembershipType.Leader,
+      })
       .andWhere('gm.isActive = true')
       .andWhere('c.purpose = :purpose', {
         purpose: GroupCategoryPurpose.FELLOWSHIP,
