@@ -100,12 +100,21 @@ jobs:
             exit 1
           fi
 
-          FIREWALL=$(curl -s \
+          FIREWALL=$(curl -sf \
             -H "Authorization: Bearer ${TOKEN}" \
             -H "x-request-id: $(cat /proc/sys/kernel/random/uuid)" \
             "https://api.contabo.com/v1/firewalls/${FIREWALL_ID}")
 
-          CURRENT_INBOUND=$(echo "${FIREWALL}" | jq '.data[0].rules.inbound // []')
+          CURRENT_INBOUND=$(echo "${FIREWALL}" | jq '.data[0].rules.inbound')
+          if [ "$(echo "${CURRENT_INBOUND}" | jq -r 'type')" != "array" ]; then
+            echo "Failed to read firewall inbound rules"
+            exit 1
+          fi
+
+          if ! echo "${CURRENT_INBOUND}" | jq -e 'any(.displayName == "GithubActionsCICD")' > /dev/null; then
+            echo "GithubActionsCICD firewall rule not found — check FIREWALL_ID secret"
+            exit 1
+          fi
 
           UPDATED_INBOUND=$(echo "${CURRENT_INBOUND}" | jq \
             --arg ip "${RUNNER_IP}/32" \
@@ -115,6 +124,8 @@ jobs:
               end)')
 
           PUT_BODY=$(jq -n --argjson inbound "$UPDATED_INBOUND" '{"rules": {"inbound": $inbound}}')
+
+          echo "activation_attempted=true" >> "$GITHUB_OUTPUT"
 
           HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" -X PUT \
             -H "Authorization: Bearer ${TOKEN}" \
@@ -168,7 +179,7 @@ jobs:
         run: ssh projectzoe-prod 'bash -l -c "cd /opt/projectzoe/production/server/dist/ && pm2 delete zoeServer 2>/dev/null || true && production=true pm2 start src/main.js --name zoeServer"'
 
       - name: Close firewall
-        if: always() && steps.firewall-open.conclusion == 'success'
+        if: always() && steps.firewall-open.outputs.activation_attempted == 'true'
         env:
           SERVER_CLIENT_ID: ${{ secrets.SERVER_CLIENT_ID }}
           SERVER_CLIENT_SECRET: ${{ secrets.SERVER_CLIENT_SECRET }}
@@ -190,12 +201,16 @@ jobs:
             exit 1
           fi
 
-          FIREWALL=$(curl -s \
+          FIREWALL=$(curl -sf \
             -H "Authorization: Bearer ${TOKEN}" \
             -H "x-request-id: $(cat /proc/sys/kernel/random/uuid)" \
             "https://api.contabo.com/v1/firewalls/${FIREWALL_ID}")
 
-          CURRENT_INBOUND=$(echo "${FIREWALL}" | jq '.data[0].rules.inbound // []')
+          CURRENT_INBOUND=$(echo "${FIREWALL}" | jq '.data[0].rules.inbound')
+          if [ "$(echo "${CURRENT_INBOUND}" | jq -r 'type')" != "array" ]; then
+            echo "Failed to read firewall inbound rules for cleanup"
+            exit 1
+          fi
 
           UPDATED_INBOUND=$(echo "${CURRENT_INBOUND}" | jq \
             'map(if .displayName == "GithubActionsCICD"

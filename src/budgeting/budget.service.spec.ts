@@ -8,6 +8,9 @@ import { BudgetStatus } from './enums/budget.enum';
 import { TenantContext } from '../shared/tenant/tenant-context';
 import { AuditLogService } from '../audit/audit.service';
 import { MakerCheckerService } from '../maker-checker/maker-checker.service';
+import { GroupPermissionsService } from '../groups/services/group-permissions.service';
+import Group from '../groups/entities/group.entity';
+import { ChartOfAccount } from '../chart-of-accounts/entities/chart-of-account.entity';
 
 const TENANT_ID = 1;
 const GROUP_ID = 10;
@@ -50,6 +53,13 @@ describe('BudgetService', () => {
         if (entity === Budget) return mockBudgetRepo;
         if (entity === BudgetLineItem)
           return { find: jest.fn().mockResolvedValue([]), save: jest.fn() };
+        if (entity === Group)
+          return {
+            find: jest.fn().mockResolvedValue([]),
+            findOne: jest.fn().mockResolvedValue(null),
+          };
+        if (entity === ChartOfAccount)
+          return { find: jest.fn().mockResolvedValue([]) };
         throw new Error(`Unexpected entity: ${entity}`);
       }) as any,
     };
@@ -71,6 +81,13 @@ describe('BudgetService', () => {
           useValue: {
             recordAction: jest.fn().mockResolvedValue({}),
             assertCanAdvance: jest.fn().mockResolvedValue(undefined),
+          },
+        },
+        {
+          provide: GroupPermissionsService,
+          useValue: {
+            getUserGroupIds: jest.fn().mockResolvedValue([]),
+            getAccessibleGroupIds: jest.fn().mockResolvedValue([]),
           },
         },
       ],

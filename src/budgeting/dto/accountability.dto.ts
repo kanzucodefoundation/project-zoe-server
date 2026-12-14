@@ -1,13 +1,17 @@
 import {
+  IsArray,
+  IsEnum,
   IsInt,
   IsNotEmpty,
   IsNumber,
   IsOptional,
   IsString,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { AccountabilityStatus } from '../enums/accountability.enum';
 
 export class CreateAccountabilityDto {
   @ApiProperty()
@@ -27,17 +31,18 @@ export class UpdateLineItemExpendedDto {
 
 export class UpdateAccountabilityDto {
   @ApiPropertyOptional()
-  @IsOptional()
+  @ValidateIf((o) => o.amountReceived !== undefined)
   @IsNumber()
   amountReceived?: number;
 
   @ApiPropertyOptional()
-  @IsOptional()
+  @ValidateIf((o) => o.additionalFundsReceived !== undefined)
   @IsNumber()
   additionalFundsReceived?: number;
 
   @ApiPropertyOptional({ type: [UpdateLineItemExpendedDto] })
   @IsOptional()
+  @IsArray()
   @ValidateNested({ each: true })
   @Type(() => UpdateLineItemExpendedDto)
   lineItems?: UpdateLineItemExpendedDto[];
@@ -78,10 +83,10 @@ export class SearchAccountabilityDto {
   @Type(() => Number)
   groupId?: number;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ enum: AccountabilityStatus })
   @IsOptional()
-  @IsString()
-  status?: string;
+  @IsEnum(AccountabilityStatus)
+  status?: AccountabilityStatus;
 
   @ApiPropertyOptional()
   @IsOptional()

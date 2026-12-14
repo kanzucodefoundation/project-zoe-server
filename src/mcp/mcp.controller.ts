@@ -36,6 +36,8 @@ export class McpController {
 
     const user = await this.usersService.findById(userId);
     if (!user) throw new UnauthorizedException('User not found');
+    if (!user.isActive)
+      throw new UnauthorizedException('User account is disabled');
 
     const tenantName = user.contact?.tenant?.name;
     if (!tenantName) throw new UnauthorizedException('Tenant not found');

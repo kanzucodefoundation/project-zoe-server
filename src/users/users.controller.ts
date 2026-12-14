@@ -28,6 +28,8 @@ import {
   IssueApiKeyDto,
   IssueApiKeyResponseDto,
 } from './dto/api-key.dto';
+import { GroupsService } from '../groups/services/groups.service';
+import { GroupRole } from '../groups/enums/groupRole';
 
 @UseInterceptors(SentryInterceptor, TenantContextInterceptor)
 @UseGuards(JwtAuthGuard)
@@ -37,11 +39,20 @@ export class UsersController {
   constructor(
     private readonly service: UsersService,
     private readonly apiKeyService: UserApiKeyService,
+    private readonly groupsService: GroupsService,
   ) {}
+
+  @Get('me/groups')
+  async getMyGroups(
+    @Query('role') role: GroupRole | undefined,
+    @Request() req: any,
+  ): Promise<{ id: number; name: string }[]> {
+    return this.groupsService.getGroupsByMembership(req.user, role);
+  }
 
   @Get('api-keys')
   async listApiKeys(@Request() req: any): Promise<ApiKeyResponseDto[]> {
-    const keys = await this.apiKeyService.list(req.user.sub);
+    const keys = await this.apiKeyService.list(req.user.sub, req.tenantId);
     return keys.map(({ id, label, createdAt, lastUsedAt, revokedAt }) => ({
       id,
       label,
@@ -62,7 +73,7 @@ export class UsersController {
       tenantId,
       body.label,
     );
-    const keys = await this.apiKeyService.list(req.user.sub);
+    const keys = await this.apiKeyService.list(req.user.sub, tenantId);
     const record = keys.find((k) => k.id === id);
     return {
       id: record!.id,
@@ -79,7 +90,7 @@ export class UsersController {
     @Param('id', ParseIntPipe) id: number,
     @Request() req: any,
   ): Promise<void> {
-    await this.apiKeyService.revoke(id, req.user.sub);
+    await this.apiKeyService.revoke(id, req.user.sub, req.tenantId);
   }
 
   @Get()

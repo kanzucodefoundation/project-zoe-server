@@ -103,6 +103,15 @@ export class FundRequisitionController {
     return this.service.returnForRevision(id, req.user, dto.notes);
   }
 
+  @Post(':id/senior-approve')
+  seniorApprove(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: RequisitionActionDto,
+    @Request() req: any,
+  ) {
+    return this.service.seniorApprove(id, req.user, dto.notes);
+  }
+
   @Post(':id/disburse')
   disburse(
     @Param('id', ParseIntPipe) id: number,

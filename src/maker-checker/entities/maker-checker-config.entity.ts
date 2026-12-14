@@ -43,6 +43,12 @@ export class MakerCheckerConfig {
   @Column({ length: 200 })
   createdByName: string;
 
+  @Column({ nullable: true })
+  seniorApproverUserId: number | null;
+
+  @Column({ type: 'numeric', precision: 15, scale: 2, nullable: true })
+  seniorApproverMinAmount: number | null;
+
   @Column()
   updatedById: number;
 

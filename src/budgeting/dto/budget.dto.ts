@@ -11,7 +11,43 @@ import {
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { BudgetLineItemUnitType } from '../enums/budget.enum';
+import { BudgetLineItemUnitType, BudgetStatus } from '../enums/budget.enum';
+
+export interface BudgetLineItemDisplay {
+  id: number;
+  accountCode: string;
+  accountName: string | null;
+  description: string;
+  unitType: BudgetLineItemUnitType;
+  quantity: number | null;
+  unitCost: number | null;
+  budgetedAmount: number;
+  assumptions: string | null;
+  expectedMonth: number | null;
+  sortOrder: number;
+}
+
+export interface BudgetSection {
+  lineItems: BudgetLineItemDisplay[];
+  subtotal: number;
+}
+
+export interface BudgetDisplayResponse {
+  id: number;
+  groupId: number;
+  groupName: string | null;
+  fiscalYear: number;
+  fiscalYearStartMonth: number;
+  currency: string;
+  status: BudgetStatus;
+  income: BudgetSection;
+  expenditure: {
+    operational: BudgetSection;
+    capitalExpenditure: BudgetSection;
+    total: number;
+  };
+  net: number;
+}
 
 export class CreateBudgetLineItemDto {
   @ApiProperty()
@@ -131,4 +167,16 @@ export class SearchBudgetDto {
   @IsOptional()
   @IsString()
   status?: string;
+}
+
+export class BudgetGapsQueryDto {
+  @ApiProperty()
+  @IsInt()
+  @Type(() => Number)
+  fiscalYear: number;
+}
+
+export interface BudgetGapEntry {
+  groupId: number;
+  groupName: string;
 }

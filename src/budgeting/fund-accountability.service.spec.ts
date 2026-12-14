@@ -68,6 +68,7 @@ function createChainableQb(terminalMethods: Record<string, jest.Mock>) {
     where: jest.fn().mockReturnThis(),
     andWhere: jest.fn().mockReturnThis(),
     orderBy: jest.fn().mockReturnThis(),
+    addOrderBy: jest.fn().mockReturnThis(),
     select: jest.fn().mockReturnThis(),
     ...terminalMethods,
   } as any;
@@ -121,6 +122,8 @@ describe('FundAccountabilityService', () => {
               return mockAccountabilityRepo.findOne(opts);
             if (entity === AccountabilityLineItem)
               return mockLineItemRepo.findOne(opts);
+            if (entity === FundRequisition)
+              return mockRequisitionRepo.findOne(opts);
             return Promise.resolve(null);
           }),
           find: jest.fn((entity: any, opts: any) => {
@@ -133,6 +136,8 @@ describe('FundAccountabilityService', () => {
               return mockAccountabilityRepo.save(data);
             if (entity === AccountabilityLineItem)
               return mockLineItemRepo.save(data);
+            if (entity === FundRequisition)
+              return mockRequisitionRepo.save(data);
             return Promise.resolve(data);
           }),
         };

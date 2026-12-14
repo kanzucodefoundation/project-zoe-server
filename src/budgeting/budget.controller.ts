@@ -17,6 +17,7 @@ import { TenantContextInterceptor } from '../interceptors/tenant-context.interce
 import { BudgetService } from './budget.service';
 import {
   BudgetActionDto,
+  BudgetGapsQueryDto,
   CreateBudgetDto,
   SearchBudgetDto,
   UpdateBudgetDto,
@@ -29,13 +30,18 @@ export class BudgetController {
   constructor(private readonly service: BudgetService) {}
 
   @Get()
-  findAll(@Query() query: SearchBudgetDto) {
-    return this.service.findAll(query);
+  findAll(@Query() query: SearchBudgetDto, @Request() req: any) {
+    return this.service.findAll(query, req.user);
+  }
+
+  @Get('gaps')
+  findGaps(@Query() query: BudgetGapsQueryDto, @Request() req: any) {
+    return this.service.findGaps(query, req.user);
   }
 
   @Get(':id')
   findOne(@Param('id', ParseIntPipe) id: number) {
-    return this.service.findOne(id);
+    return this.service.findOneDisplay(id);
   }
 
   @Post()
