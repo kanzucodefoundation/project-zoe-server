@@ -8,7 +8,7 @@ import { BudgetStatus } from './enums/budget.enum';
 import { TenantContext } from '../shared/tenant/tenant-context';
 import { AuditLogService } from '../audit/audit.service';
 import { MakerCheckerService } from '../maker-checker/maker-checker.service';
-import { GroupPermissionsService } from '../groups/services/group-permissions.service';
+import { AuthorizationService } from '../authorization/authorization.service';
 import Group from '../groups/entities/group.entity';
 import { ChartOfAccount } from '../chart-of-accounts/entities/chart-of-account.entity';
 
@@ -84,10 +84,12 @@ describe('BudgetService', () => {
           },
         },
         {
-          provide: GroupPermissionsService,
+          provide: AuthorizationService,
           useValue: {
-            getUserGroupIds: jest.fn().mockResolvedValue([]),
-            getAccessibleGroupIds: jest.fn().mockResolvedValue([]),
+            assertPermission: jest.fn().mockResolvedValue(undefined),
+            getGroupIdsByPermission: jest.fn().mockResolvedValue([GROUP_ID]),
+            hasPermission: jest.fn().mockResolvedValue(true),
+            getEffectivePermissions: jest.fn().mockResolvedValue([]),
           },
         },
       ],
