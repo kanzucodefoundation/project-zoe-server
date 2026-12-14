@@ -17,6 +17,8 @@ import { GroupsMembershipService } from 'src/groups/services/group-membership.se
 import { GroupRole } from 'src/groups/enums/groupRole';
 import { AppLogger } from 'src/utils/app-logger.service';
 import { TenantContext } from 'src/shared/tenant/tenant-context';
+import { Role } from 'src/authorization/entities/role.entity';
+import { Tenant } from 'src/tenants/entities/tenant.entity';
 
 @Injectable()
 export class SeedService {
@@ -35,6 +37,7 @@ export class SeedService {
     groupCategoriesService: GroupCategoriesService,
     googleService: GoogleService,
     groupMembershipService: GroupsMembershipService,
+    tenantId: number,
   ) {
     this.eventCategoryRepository = connection.getRepository(EventCategory);
     this.rolesRepository = connection.getRepository(Roles);
@@ -75,6 +78,7 @@ export class SeedService {
     await this.createGroupCategories();
     await this.createEventCategories();
     await this.createGroups();
+    await this.createStarterRoles(connection, tenantId);
   }
 
   async createUsers() {
@@ -128,6 +132,158 @@ export class SeedService {
         await this.eventCategoryRepository.save(rec);
       }
       Logger.debug(`${eventCategories.length} EventCategories created`);
+    }
+  }
+
+  private async createStarterRoles(
+    connection: Connection,
+    tenantId: number,
+  ): Promise<void> {
+    const roleRepo = connection.getRepository(Role);
+
+    const starterRoles: Array<{
+      name: string;
+      description: string;
+      permissions: string[];
+    }> = [
+      {
+        name: 'Fellowship Leader',
+        description: 'Leads an MC or fellowship group',
+        permissions: [
+          'VIEW_GROUP',
+          'MANAGE_MEMBERS',
+          'RECORD_FELLOWSHIP_ATTENDANCE',
+          'VIEW_FELLOWSHIP_ATTENDANCE',
+          'SUBMIT_FELLOWSHIP_REPORT',
+        ],
+      },
+      {
+        name: 'Location Pastor',
+        description: 'Oversees a physical location / campus',
+        permissions: [
+          'VIEW_GROUP',
+          'VIEW_CHILD_GROUPS',
+          'MANAGE_GROUP',
+          'MANAGE_MEMBERS',
+          'RECORD_SERVICE_ATTENDANCE',
+          'VIEW_SERVICE_ATTENDANCE',
+          'RECORD_FELLOWSHIP_ATTENDANCE',
+          'VIEW_FELLOWSHIP_ATTENDANCE',
+          'SUBMIT_FELLOWSHIP_REPORT',
+          'VIEW_FELLOWSHIP_REPORTS',
+          'SUBMIT_LOCATION_REPORT',
+          'VIEW_LOCATION_REPORTS',
+          'VIEW_FINANCE',
+          'VIEW_BUDGET',
+          'CREATE_BUDGET',
+          'EDIT_BUDGET',
+          'SUBMIT_BUDGET',
+          'CREATE_REQUISITION',
+          'SUBMIT_ACCOUNTABILITY',
+        ],
+      },
+      {
+        name: 'FOB Leader',
+        description: 'Leads a cluster of locations (FOB / Zone structure)',
+        permissions: [
+          'VIEW_GROUP',
+          'VIEW_CHILD_GROUPS',
+          'VIEW_FELLOWSHIP_REPORTS',
+          'VIEW_LOCATION_REPORTS',
+          'VIEW_FINANCE',
+          'VIEW_BUDGET',
+          'VIEW_FINANCE_REPORTS',
+          'REVIEW_BUDGET',
+          'REVIEW_REQUISITION',
+          'REVIEW_ACCOUNTABILITY',
+        ],
+      },
+      {
+        name: 'Regional Leader',
+        description: 'Leads a region; can approve budgets and requisitions',
+        permissions: [
+          'VIEW_GROUP',
+          'VIEW_CHILD_GROUPS',
+          'VIEW_FELLOWSHIP_REPORTS',
+          'VIEW_LOCATION_REPORTS',
+          'VIEW_FINANCE',
+          'VIEW_BUDGET',
+          'VIEW_FINANCE_REPORTS',
+          'REVIEW_BUDGET',
+          'REVIEW_REQUISITION',
+          'REVIEW_ACCOUNTABILITY',
+          'APPROVE_BUDGET',
+          'APPROVE_REQUISITION',
+          'APPROVE_ACCOUNTABILITY',
+        ],
+      },
+      {
+        name: 'Location Finance Admin',
+        description: 'Handles finance administration for a location',
+        permissions: [
+          'VIEW_FINANCE',
+          'VIEW_BUDGET',
+          'CREATE_BUDGET',
+          'EDIT_BUDGET',
+          'SUBMIT_BUDGET',
+          'CREATE_REQUISITION',
+          'SUBMIT_ACCOUNTABILITY',
+        ],
+      },
+      {
+        name: 'FOB Finance Admin',
+        description: 'Handles finance review for a FOB cluster',
+        permissions: [
+          'VIEW_FINANCE',
+          'VIEW_BUDGET',
+          'VIEW_FINANCE_REPORTS',
+          'REVIEW_BUDGET',
+          'REVIEW_REQUISITION',
+          'REVIEW_ACCOUNTABILITY',
+        ],
+      },
+      {
+        name: 'Tenant Admin',
+        description: 'Full administrative access across the tenant',
+        permissions: [
+          'MANAGE_ROLES',
+          'MANAGE_ROLE_ASSIGNMENTS',
+          'MANAGE_CHART_OF_ACCOUNTS',
+          'VIEW_GROUP',
+          'VIEW_CHILD_GROUPS',
+          'VIEW_FELLOWSHIP_REPORTS',
+          'VIEW_LOCATION_REPORTS',
+          'VIEW_FINANCE_REPORTS',
+          'VIEW_FINANCE',
+          'VIEW_BUDGET',
+          'VIEW_SERVICE_ATTENDANCE',
+          'VIEW_FELLOWSHIP_ATTENDANCE',
+        ],
+      },
+    ];
+
+    Logger.log(
+      `Seeding ${starterRoles.length} starter roles for tenant ${tenantId}`,
+    );
+
+    for (const def of starterRoles) {
+      const existing = await roleRepo.findOne({
+        where: { tenantId, name: def.name },
+      });
+      if (existing) {
+        Logger.debug(
+          `Role '${def.name}' already exists for tenant ${tenantId}`,
+        );
+        continue;
+      }
+      const role = new Role();
+      role.tenant = { id: tenantId } as Tenant;
+      role.tenantId = tenantId;
+      role.name = def.name;
+      role.description = def.description;
+      role.permissions = def.permissions;
+      await roleRepo.save(role);
+      Logger.debug(`Created role '${def.name}' for tenant ${tenantId}`);
     }
   }
 

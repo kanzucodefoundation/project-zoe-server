@@ -4,6 +4,7 @@ import { BudgetController } from './budget.controller';
 import { AuditModule } from '../audit/audit.module';
 import { MakerCheckerModule } from '../maker-checker/maker-checker.module';
 import { GroupsModule } from '../groups/groups.module';
+import { AuthorizationModule } from '../authorization/authorization.module';
 import { WorshipHarvestBudgetPlugin } from '../finance/plugins/worship-harvest-budget.plugin';
 import { FundRequisitionService } from './fund-requisition.service';
 import { FundRequisitionController } from './fund-requisition.controller';
@@ -13,7 +14,7 @@ import { FinanceOverviewService } from './finance-overview.service';
 import { FinanceOverviewController } from './finance-overview.controller';
 
 @Module({
-  imports: [AuditModule, MakerCheckerModule, GroupsModule],
+  imports: [AuditModule, MakerCheckerModule, GroupsModule, AuthorizationModule],
   controllers: [
     BudgetController,
     FundRequisitionController,
