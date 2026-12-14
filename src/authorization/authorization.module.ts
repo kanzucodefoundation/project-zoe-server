@@ -4,11 +4,13 @@ import { AuditModule } from '../audit/audit.module';
 import { AuthorizationService } from './authorization.service';
 import { RolesService } from './roles.service';
 import { RoleAssignmentsService } from './role-assignments.service';
+import { RolesController } from './roles.controller';
+import { RoleAssignmentsController } from './role-assignments.controller';
 
 @Module({
   imports: [GroupsModule, AuditModule],
   providers: [AuthorizationService, RolesService, RoleAssignmentsService],
-  controllers: [],
+  controllers: [RolesController, RoleAssignmentsController],
   exports: [AuthorizationService, RolesService, RoleAssignmentsService],
 })
 export class AuthorizationModule {}
