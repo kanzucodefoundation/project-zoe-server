@@ -419,6 +419,20 @@ describe('FundAccountabilityService', () => {
       );
     });
 
+    it('throws ConflictException when the cycle is already closed (second click)', async () => {
+      mockAccountabilityRepo.findOne.mockResolvedValue(
+        makeAccountability({ status: AccountabilityStatus.APPROVED }),
+      );
+      mockRequisitionRepo.findOne.mockResolvedValue(
+        makeRequisition(RequisitionStatus.CLOSED),
+      );
+
+      await expect(service.close(ACC_ID, mockUser)).rejects.toThrow(
+        'already been closed',
+      );
+      expect(mockRequisitionRepo.save).not.toHaveBeenCalled();
+    });
+
     it('sets the linked FundRequisition status to CLOSED', async () => {
       mockAccountabilityRepo.findOne.mockResolvedValue(
         makeAccountability({ status: AccountabilityStatus.APPROVED }),
