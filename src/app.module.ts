@@ -35,6 +35,7 @@ import { AuditModule } from './audit/audit.module';
 import { MakerCheckerModule } from './maker-checker/maker-checker.module';
 import { ChartOfAccountsModule } from './chart-of-accounts/chart-of-accounts.module';
 import { BudgetModule } from './budgeting/budget.module';
+import { AuthorizationModule } from './authorization/authorization.module';
 
 @Global()
 @Module({
@@ -80,6 +81,7 @@ import { BudgetModule } from './budgeting/budget.module';
     MakerCheckerModule,
     ChartOfAccountsModule,
     BudgetModule,
+    AuthorizationModule,
   ],
   exports: [AppService],
   controllers: [AuthController],

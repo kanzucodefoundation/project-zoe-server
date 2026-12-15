@@ -20,9 +20,9 @@ import {
 } from './dto/budget.dto';
 import { ChartOfAccount } from '../chart-of-accounts/entities/chart-of-account.entity';
 import { CoaType } from '../chart-of-accounts/enums/coa-type.enum';
-import { GroupPermissionsService } from '../groups/services/group-permissions.service';
 import { GroupCategoryPurpose } from '../groups/enums/groups';
 import { TenantContext } from '../shared/tenant/tenant-context';
+import { AuthorizationService } from '../authorization/authorization.service';
 import { Tenant } from '../tenants/entities/tenant.entity';
 import { AuditLogService } from '../audit/audit.service';
 import { AuditAction } from '../audit/entities/audit-log.entity';
@@ -47,7 +47,7 @@ export class BudgetService {
     private readonly tenantContext: TenantContext,
     private readonly auditLog: AuditLogService,
     private readonly makerChecker: MakerCheckerService,
-    private readonly groupPermissions: GroupPermissionsService,
+    private readonly authorization: AuthorizationService,
   ) {
     this.budgetRepo = connection.getRepository(Budget);
     this.lineItemRepo = connection.getRepository(BudgetLineItem);
@@ -61,6 +61,12 @@ export class BudgetService {
 
   async create(dto: CreateBudgetDto, user: any): Promise<Budget> {
     const tenantId = this.tenantContext.requireTenant();
+
+    await this.authorization.assertPermission(
+      user,
+      'CREATE_BUDGET',
+      dto.groupId,
+    );
 
     const existing = await this.budgetRepo.findOne({
       where: {
@@ -188,23 +194,19 @@ export class BudgetService {
     user: any,
   ): Promise<Array<{ id: number; name: string }>> {
     const tenantId = this.tenantContext.requireTenant();
-    const accessibleGroupIds =
-      await this.groupPermissions.getAccessibleGroupIds(user);
+    const accessibleGroupIds = await this.authorization.getGroupIdsByPermission(
+      user,
+      'VIEW_BUDGET',
+    );
 
-    // null means admin — all groups accessible; [] means no access
-    if (accessibleGroupIds !== null && accessibleGroupIds.length === 0)
-      return [];
-
-    const whereClause: any = {
-      tenant: { id: tenantId },
-      category: { purpose: GroupCategoryPurpose.LOCATION },
-    };
-    if (accessibleGroupIds !== null) {
-      whereClause.id = In(accessibleGroupIds);
-    }
+    if (accessibleGroupIds.length === 0) return [];
 
     const locationGroups = await this.groupRepo.find({
-      where: whereClause,
+      where: {
+        tenant: { id: tenantId },
+        category: { purpose: GroupCategoryPurpose.LOCATION },
+        id: In(accessibleGroupIds),
+      },
       relations: ['category'],
       select: ['id', 'name'],
     });
@@ -313,6 +315,12 @@ export class BudgetService {
     const tenantId = this.tenantContext.requireTenant();
     const budget = await this.findOne(id);
 
+    await this.authorization.assertPermission(
+      user,
+      'EDIT_BUDGET',
+      budget.groupId,
+    );
+
     if (budget.status !== BudgetStatus.DRAFT) {
       throw new BadRequestException(
         'Only DRAFT budgets can be edited. Return for revision first.',
@@ -382,6 +390,12 @@ export class BudgetService {
     const tenantId = this.tenantContext.requireTenant();
     const budget = await this.findOne(id);
 
+    await this.authorization.assertPermission(
+      user,
+      'SUBMIT_BUDGET',
+      budget.groupId,
+    );
+
     if (budget.status !== BudgetStatus.DRAFT) {
       throw new BadRequestException('Only DRAFT budgets can be submitted.');
     }
@@ -409,6 +423,12 @@ export class BudgetService {
   async review(id: number, user: any, notes?: string): Promise<Budget> {
     const tenantId = this.tenantContext.requireTenant();
     const budget = await this.findOne(id);
+
+    await this.authorization.assertPermission(
+      user,
+      'REVIEW_BUDGET',
+      budget.groupId,
+    );
 
     if (budget.status !== BudgetStatus.SUBMITTED) {
       throw new BadRequestException('Only SUBMITTED budgets can be reviewed.');
@@ -438,6 +458,12 @@ export class BudgetService {
   async approve(id: number, user: any, notes?: string): Promise<Budget> {
     const tenantId = this.tenantContext.requireTenant();
     const budget = await this.findOne(id);
+
+    await this.authorization.assertPermission(
+      user,
+      'APPROVE_BUDGET',
+      budget.groupId,
+    );
 
     if (budget.status !== BudgetStatus.SUBMITTED) {
       throw new BadRequestException('Only SUBMITTED budgets can be approved.');
