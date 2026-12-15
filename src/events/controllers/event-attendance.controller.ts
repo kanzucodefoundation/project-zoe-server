@@ -67,7 +67,7 @@ export class EventsAttendanceController {
           name: getPersonFullName(it.contact.person),
         },
         contactId: it.contactId,
-        membershipType: it.membershipType,
+        role: it.membershipType,
         joinedAt: (it as any).joinedAt || new Date(), // Fallback for existing data
         leftAt: (it as any).leftAt,
         isActive: (it as any).isActive !== false, // Default to true for existing data
