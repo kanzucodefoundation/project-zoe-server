@@ -1,7 +1,14 @@
 import { CivilStatus } from '../enums/civilStatus';
 import { Gender } from '../enums/gender';
-import { IsDateString, IsEmail, IsEnum, IsNotEmpty, IsOptional, IsNumber } from 'class-validator';
-import { GroupRole } from '../../groups/enums/groupRole';
+import {
+  IsDateString,
+  IsEmail,
+  IsEnum,
+  IsNotEmpty,
+  IsOptional,
+  IsNumber,
+} from 'class-validator';
+import { MembershipType } from '../../groups/enums/membership-type.enum';
 
 export class CreatePersonDto {
   @IsNotEmpty()
@@ -51,6 +58,6 @@ export class CreatePersonDto {
   groupId?: number;
 
   @IsOptional()
-  @IsEnum(GroupRole)
-  groupRole?: GroupRole;
+  @IsEnum(MembershipType)
+  groupRole?: MembershipType;
 }

@@ -23,7 +23,7 @@ import GooglePlaceDto from '../../vendor/google-place.dto';
 import { GoogleService } from '../../vendor/google.service';
 import ClientFriendlyException from '../../shared/exceptions/client-friendly.exception';
 import GroupMembership from '../entities/groupMembership.entity';
-import { GroupRole } from '../enums/groupRole';
+import { MembershipType } from '../enums/membership-type.enum';
 import { hasValue } from '../../utils/validation';
 import { endOfMonth, startOfMonth } from 'date-fns';
 import { GroupPermissionsService } from './group-permissions.service';
@@ -693,7 +693,7 @@ export class GroupsService {
         totalMem > 0 ? ((100 * totalAtt) / totalMem).toFixed(2) : '0.00';
 
       const membership = await this.membershipRepository.find({
-        where: { role: GroupRole.Leader, groupId: id },
+        where: { membershipType: MembershipType.Leader, groupId: id },
         select: ['contactId'],
       });
       groupData.leaders = membership.map((it) => it.contactId);
@@ -916,7 +916,7 @@ export class GroupsService {
       return {
         id: membership.contact?.id,
         fullName,
-        role: membership.role,
+        membershipType: membership.membershipType,
         joinedAt: membership.joinedAt,
       };
     });
@@ -1235,7 +1235,7 @@ export class GroupsService {
 
   async getGroupsByMembership(
     user: any,
-    role?: GroupRole,
+    role?: MembershipType,
   ): Promise<{ id: number; name: string }[]> {
     if (!user?.contactId) return [];
 

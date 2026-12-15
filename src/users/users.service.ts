@@ -26,7 +26,7 @@ import { differenceBy } from 'lodash';
 import { UserSearchDto } from 'src/crm/dto/user-search.dto';
 import Person from 'src/crm/entities/person.entity';
 import { GroupsMembershipService } from '../groups/services/group-membership.service';
-import { GroupRole } from '../groups/enums/groupRole';
+import { MembershipType } from '../groups/enums/membership-type.enum';
 import { TenantContext } from '../shared/tenant/tenant-context';
 import { Tenant } from '../tenants/entities/tenant.entity';
 import GroupMembership from '../groups/entities/groupMembership.entity';
@@ -230,7 +230,7 @@ export class UsersService {
         await this.groupsMembershipService.create({
           groupId: data.groupId,
           members: [saveUser.contactId],
-          role: data.groupRole || GroupRole.Member,
+          role: data.groupRole || MembershipType.Member,
         });
       } catch (error) {
         Logger.error(`Failed to add user to group: ${error.message}`);
@@ -419,9 +419,13 @@ export class UsersService {
       .andWhere('membership.isActive = true')
       .andWhere(
         fobGroup
-          ? '(membership.groupId = :groupId OR (membership.groupId = :fobGroupId AND membership.role = :leaderRole))'
+          ? '(membership.groupId = :groupId OR (membership.groupId = :fobGroupId AND membership.membershipType = :leaderRole))'
           : 'membership.groupId = :groupId',
-        { groupId, fobGroupId: fobGroup?.id, leaderRole: GroupRole.Leader },
+        {
+          groupId,
+          fobGroupId: fobGroup?.id,
+          leaderRole: MembershipType.Leader,
+        },
       )
       .select(['membership.contactId'])
       .getMany();

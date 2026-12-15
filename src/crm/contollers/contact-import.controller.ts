@@ -23,7 +23,7 @@ import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { parseContact } from '../utils/importUtils';
 import { SentryInterceptor } from 'src/utils/sentry.interceptor';
 import { GroupsMembershipService } from 'src/groups/services/group-membership.service';
-import { GroupRole } from 'src/groups/enums/groupRole';
+import { MembershipType } from 'src/groups/enums/membership-type.enum';
 import { AddressCategory } from '../enums/addressCategory';
 import { GroupsService } from 'src/groups/services/groups.service';
 import { GroupPrivacy } from 'src/groups/enums/groupPrivacy';
@@ -204,7 +204,7 @@ export class ContactImportController {
           await this.groupMembershipService.create({
             groupId: effectiveGroupId,
             members: [person.id],
-            role: GroupRole.Member,
+            role: MembershipType.Member,
           });
           created.push(person);
         }
@@ -302,7 +302,7 @@ export class ContactImportController {
           const newPersonsGroup = {
             groupId: groupData.id,
             members: [newPerson.id],
-            role: GroupRole.Leader,
+            role: MembershipType.Leader,
           };
           await this.groupMembershipService.create(newPersonsGroup);
           created.push(newPerson);

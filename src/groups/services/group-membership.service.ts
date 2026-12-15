@@ -15,7 +15,7 @@ import UpdateGroupMembershipDto from '../dto/membership/update-group-membership.
 import BatchGroupMembershipDto from '../dto/membership/batch-group-membership.dto';
 import { hasNoValue, hasValue } from '../../utils/validation';
 import Group from '../entities/group.entity';
-import { GroupRole } from '../enums/groupRole';
+import { MembershipType } from '../enums/membership-type.enum';
 import { AppLogger, ContextLogger } from 'src/utils/app-logger.service';
 
 @Injectable()
@@ -194,9 +194,9 @@ export class GroupsMembershipService {
     });
     const existingByContactId = new Map(existing.map((m) => [m.contactId, m]));
 
-    if (role !== GroupRole.Leader) {
+    if (role !== MembershipType.Leader) {
       const conflictingLeaderIds = existing
-        .filter((m) => m.role === GroupRole.Leader && m.isActive)
+        .filter((m) => m.membershipType === MembershipType.Leader && m.isActive)
         .map((m) => m.contactId);
       if (conflictingLeaderIds.length > 0) {
         throw new BadRequestException(
@@ -216,13 +216,18 @@ export class GroupsMembershipService {
         if (!found.isActive) {
           found.isActive = true;
           found.leftAt = null;
-          found.role = role ?? GroupRole.Member;
+          found.membershipType = role ?? MembershipType.Member;
           toReactivate.push(found);
         }
         // already active — skip
       } else {
         toCreate.push(
-          this.repository.create({ groupId, contactId, role, isActive: true }),
+          this.repository.create({
+            groupId,
+            contactId,
+            membershipType: role,
+            isActive: true,
+          }),
         );
       }
     }
@@ -270,7 +275,7 @@ export class GroupsMembershipService {
       .createQueryBuilder()
       .update(GroupMembership)
       .set({
-        role: dto.role,
+        membershipType: dto.role,
       })
       .where('id = :id', { id: dto.id })
       .andWhere('groupId = :groupId', { groupId: dto.groupId })

@@ -105,7 +105,10 @@ describe('GroupsService', () => {
           provide: getDataSourceToken(),
           useValue: mockDataSource,
         },
-        { provide: GroupPermissionsService, useValue: mockGroupsPermissionsService },
+        {
+          provide: GroupPermissionsService,
+          useValue: mockGroupsPermissionsService,
+        },
         { provide: GoogleService, useValue: mockGoogleService },
         {
           provide: AppLogger,
@@ -137,9 +140,9 @@ describe('GroupsService', () => {
         false,
       );
 
-      await expect(
-        service.getGroupMembers(1, { id: 1 }),
-      ).rejects.toThrow(ClientFriendlyException);
+      await expect(service.getGroupMembers(1, { id: 1 })).rejects.toThrow(
+        ClientFriendlyException,
+      );
     });
 
     it('returns paginated members mapped to a simple shape', async () => {
@@ -158,7 +161,7 @@ describe('GroupsService', () => {
               person: { firstName: 'Ann', lastName: 'Otim' },
               emails: [],
             },
-            role: 'Member',
+            membershipType: 'Member',
             joinedAt: new Date('2024-01-01'),
           },
         ]),
@@ -177,7 +180,7 @@ describe('GroupsService', () => {
           {
             id: 10,
             fullName: 'Ann Otim',
-            role: 'Member',
+            membershipType: 'Member',
             joinedAt: new Date('2024-01-01'),
           },
         ],
@@ -203,7 +206,7 @@ describe('GroupsService', () => {
               person: null,
               emails: [{ value: 'noone@test.com' }],
             },
-            role: 'Member',
+            membershipType: 'Member',
             joinedAt: new Date('2024-01-01'),
           },
         ]),
@@ -225,9 +228,9 @@ describe('GroupsService', () => {
         false,
       );
 
-      await expect(
-        service.getGroupSmsInfo(1, { id: 1 }),
-      ).rejects.toThrow(ClientFriendlyException);
+      await expect(service.getGroupSmsInfo(1, { id: 1 })).rejects.toThrow(
+        ClientFriendlyException,
+      );
     });
 
     it('counts members with and without a phone number', async () => {
@@ -256,9 +259,9 @@ describe('GroupsService', () => {
     it('throws NotFoundException when the group does not exist', async () => {
       mockRepositories.group.findOne.mockResolvedValueOnce(null);
 
-      await expect(
-        service.sendGroupSms(1, 'hello', user),
-      ).rejects.toThrow(NotFoundException);
+      await expect(service.sendGroupSms(1, 'hello', user)).rejects.toThrow(
+        NotFoundException,
+      );
     });
 
     it('throws when the user lacks permission for the group', async () => {
@@ -270,9 +273,9 @@ describe('GroupsService', () => {
         false,
       );
 
-      await expect(
-        service.sendGroupSms(1, 'hello', user),
-      ).rejects.toThrow(BadRequestException);
+      await expect(service.sendGroupSms(1, 'hello', user)).rejects.toThrow(
+        BadRequestException,
+      );
     });
 
     it('rejects an empty message', async () => {
@@ -284,9 +287,9 @@ describe('GroupsService', () => {
         true,
       );
 
-      await expect(
-        service.sendGroupSms(1, '   ', user),
-      ).rejects.toThrow(BadRequestException);
+      await expect(service.sendGroupSms(1, '   ', user)).rejects.toThrow(
+        BadRequestException,
+      );
     });
 
     it('rejects a group with no active members', async () => {
@@ -299,9 +302,9 @@ describe('GroupsService', () => {
       );
       mockRepositories.membership.find.mockResolvedValueOnce([]);
 
-      await expect(
-        service.sendGroupSms(1, 'hello', user),
-      ).rejects.toThrow(BadRequestException);
+      await expect(service.sendGroupSms(1, 'hello', user)).rejects.toThrow(
+        BadRequestException,
+      );
     });
 
     it('skips members with no valid phone number and sends to the rest', async () => {
@@ -319,8 +322,9 @@ describe('GroupsService', () => {
         },
         { contactId: 2, contact: { phones: [] } },
       ]);
-      (mockAfricasTalkingService.normalizePhoneNumber as jest.Mock)
-        .mockReturnValueOnce('+256700000001');
+      (
+        mockAfricasTalkingService.normalizePhoneNumber as jest.Mock
+      ).mockReturnValueOnce('+256700000001');
       (mockAfricasTalkingService.sendBulkSms as jest.Mock).mockResolvedValue({
         success: true,
         sentCount: 1,
@@ -355,12 +359,13 @@ describe('GroupsService', () => {
           contact: { phones: [{ isPrimary: true, value: 'bad-number' }] },
         },
       ]);
-      (mockAfricasTalkingService.normalizePhoneNumber as jest.Mock)
-        .mockReturnValueOnce(null);
+      (
+        mockAfricasTalkingService.normalizePhoneNumber as jest.Mock
+      ).mockReturnValueOnce(null);
 
-      await expect(
-        service.sendGroupSms(1, 'hello', user),
-      ).rejects.toThrow(BadRequestException);
+      await expect(service.sendGroupSms(1, 'hello', user)).rejects.toThrow(
+        BadRequestException,
+      );
     });
   });
 
@@ -425,9 +430,9 @@ describe('GroupsService', () => {
       mockGroupsPermissionsService.getContactLocationGroupId.mockResolvedValueOnce(
         2,
       );
-      mockGroupsPermissionsService.getDescendantGroupIds.mockResolvedValueOnce(
-        [20, 21],
-      );
+      mockGroupsPermissionsService.getDescendantGroupIds.mockResolvedValueOnce([
+        20, 21,
+      ]);
       const purposeQb = {
         leftJoinAndSelect: jest.fn().mockReturnThis(),
         where: jest.fn().mockReturnThis(),

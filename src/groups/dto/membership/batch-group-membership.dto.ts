@@ -6,7 +6,7 @@ import {
   IsNotEmpty,
   IsNumber,
 } from 'class-validator';
-import { GroupRole } from '../../enums/groupRole';
+import { MembershipType } from '../../enums/membership-type.enum';
 
 export default class BatchGroupMembershipDto {
   @IsNotEmpty()
@@ -18,6 +18,6 @@ export default class BatchGroupMembershipDto {
   @IsInt({ each: true })
   members: number[];
 
-  @IsEnum(GroupRole)
-  role?: GroupRole;
+  @IsEnum(MembershipType)
+  role?: MembershipType;
 }

@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { GroupRole } from '../enums/groupRole';
+import { MembershipType } from '../enums/membership-type.enum';
 import { GroupsMembershipService } from '../services/group-membership.service';
 import { GroupMembershipController } from './group-membership.controller';
 import ComboDto from '../../shared/dto/combo.dto';
@@ -68,7 +68,7 @@ describe('Group Membership', () => {
         Math.floor(Math.random() * 10),
         Math.floor(Math.random() * 10),
       ],
-      role: GroupRole.Member,
+      role: MembershipType.Member,
     };
     const result = await controller.create(dto);
     expect(result).toEqual({

@@ -1,5 +1,5 @@
 import { IsEnum, IsNotEmpty, IsNumber } from 'class-validator';
-import { GroupRole } from '../../enums/groupRole';
+import { MembershipType } from '../../enums/membership-type.enum';
 
 export default class UpdateGroupMembershipDto {
   @IsNumber()
@@ -9,6 +9,6 @@ export default class UpdateGroupMembershipDto {
   groupId: number;
 
   @IsNotEmpty()
-  @IsEnum(GroupRole)
-  role: GroupRole;
+  @IsEnum(MembershipType)
+  role: MembershipType;
 }

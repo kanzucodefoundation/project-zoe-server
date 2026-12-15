@@ -1,5 +1,5 @@
 import { IsNotEmpty, IsNumber, IsOptional, IsEnum } from 'class-validator';
-import { GroupRole } from '../../groups/enums/groupRole';
+import { MembershipType } from '../../groups/enums/membership-type.enum';
 
 export class CreateUserDto {
   @IsNotEmpty()
@@ -20,6 +20,6 @@ export class CreateUserDto {
   groupId?: number;
 
   @IsOptional()
-  @IsEnum(GroupRole)
-  groupRole?: GroupRole;
+  @IsEnum(MembershipType)
+  groupRole?: MembershipType;
 }

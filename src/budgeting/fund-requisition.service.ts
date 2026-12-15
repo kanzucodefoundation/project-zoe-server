@@ -286,6 +286,22 @@ export class FundRequisitionService {
       );
     }
 
+    const config = await this.makerChecker.getConfig(
+      tenantId,
+      req.groupId,
+      MakerCheckerEntityType.REQUISITION,
+    );
+    if (!config) {
+      throw new BadRequestException(
+        'No approval configuration found for this requisition.',
+      );
+    }
+    if (config.reviewerUserId !== user.id) {
+      throw new ForbiddenException(
+        'You are not the configured reviewer for this requisition.',
+      );
+    }
+
     await this.makerChecker.assertCanAdvance(
       tenantId,
       MakerCheckerEntityType.REQUISITION,
@@ -318,6 +334,22 @@ export class FundRequisitionService {
     if (req.status !== RequisitionStatus.SUBMITTED) {
       throw new BadRequestException(
         'Only SUBMITTED requisitions can be approved.',
+      );
+    }
+
+    const config = await this.makerChecker.getConfig(
+      tenantId,
+      req.groupId,
+      MakerCheckerEntityType.REQUISITION,
+    );
+    if (!config) {
+      throw new BadRequestException(
+        'No approval configuration found for this requisition.',
+      );
+    }
+    if (config.approverUserId !== user.id) {
+      throw new ForbiddenException(
+        'You are not the configured approver for this requisition.',
       );
     }
 
