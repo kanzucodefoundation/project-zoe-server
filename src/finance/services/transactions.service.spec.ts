@@ -314,4 +314,150 @@ describe('TransactionsService — file import', () => {
       expect(mockRepositories.transaction.save).toHaveBeenCalledTimes(1);
     });
   });
+
+  describe('duplicate externalReference handling', () => {
+    const duplicateError = () =>
+      Object.assign(new Error('duplicate key'), {
+        code: '23505',
+        constraint: 'UQ_transaction_tenant_account_ref',
+      });
+
+    describe('importParsed', () => {
+      it('counts duplicate rows as skipped, not as errors', async () => {
+        mockRepositories.transaction.save
+          .mockResolvedValueOnce({}) // row 2 — new
+          .mockRejectedValueOnce(duplicateError()) // row 3 — duplicate
+          .mockResolvedValueOnce({}); // row 4 — new
+
+        const result = await service.importParsed(
+          {
+            accountId: 1,
+            transactions: [
+              {
+                rowIndex: 2,
+                transactionDate: '2026-09-01T00:00:00.000Z',
+                amount: 1000,
+                isValid: true,
+              },
+              {
+                rowIndex: 3,
+                transactionDate: '2026-09-02T00:00:00.000Z',
+                amount: 2000,
+                isValid: true,
+              },
+              {
+                rowIndex: 4,
+                transactionDate: '2026-09-03T00:00:00.000Z',
+                amount: 3000,
+                isValid: true,
+              },
+            ],
+          } as any,
+          { id: 1 },
+        );
+
+        expect(result.imported).toBe(2);
+        expect(result.skipped).toBe(1);
+        expect(result.errors).toHaveLength(0);
+      });
+
+      it('still reports non-duplicate save errors in errors', async () => {
+        mockRepositories.transaction.save.mockRejectedValueOnce(
+          new Error('connection lost'),
+        );
+
+        const result = await service.importParsed(
+          {
+            accountId: 1,
+            transactions: [
+              {
+                rowIndex: 2,
+                transactionDate: '2026-09-01T00:00:00.000Z',
+                amount: 1000,
+                isValid: true,
+              },
+            ],
+          } as any,
+          { id: 1 },
+        );
+
+        expect(result.imported).toBe(0);
+        expect(result.skipped).toBe(0);
+        expect(result.errors).toEqual(['Row 2: connection lost']);
+      });
+
+      it('does not treat a different unique-violation constraint as a duplicate', async () => {
+        const otherUniqueViolation = Object.assign(new Error('duplicate key'), {
+          code: '23505',
+          constraint: 'UQ_some_other_constraint',
+        });
+        mockRepositories.transaction.save.mockRejectedValueOnce(
+          otherUniqueViolation,
+        );
+
+        const result = await service.importParsed(
+          {
+            accountId: 1,
+            transactions: [
+              {
+                rowIndex: 2,
+                transactionDate: '2026-09-01T00:00:00.000Z',
+                amount: 1000,
+                isValid: true,
+              },
+            ],
+          } as any,
+          { id: 1 },
+        );
+
+        expect(result.skipped).toBe(0);
+        expect(result.errors).toHaveLength(1);
+      });
+    });
+
+    describe('importFromFile', () => {
+      it('counts duplicate rows as skipped, not as errors', async () => {
+        mockRepositories.transaction.save
+          .mockResolvedValueOnce({})
+          .mockRejectedValueOnce(duplicateError());
+
+        const csv = [
+          'Date,Amount,Reference',
+          '2026-09-01,1000,REF001',
+          '2026-09-02,2000,REF002',
+        ].join('\n');
+
+        const result = await service.importFromFile(
+          1,
+          asUpload('statement.csv', csv),
+          {} as any,
+          { id: 1 },
+        );
+
+        expect(result.imported).toBe(1);
+        expect(result.skipped).toBe(1);
+        expect(result.errors).toHaveLength(0);
+      });
+
+      it('still reports non-duplicate save errors in errors', async () => {
+        mockRepositories.transaction.save.mockRejectedValueOnce(
+          new Error('disk full'),
+        );
+
+        const csv = ['Date,Amount', '2026-09-01,1000'].join('\n');
+
+        const result = await service.importFromFile(
+          1,
+          asUpload('statement.csv', csv),
+          {} as any,
+          { id: 1 },
+        );
+
+        expect(result.imported).toBe(0);
+        expect(result.skipped).toBe(0);
+        expect(result.errors).toHaveLength(1);
+        expect(result.errors[0]).toMatch(/disk full/);
+      });
+    });
+  });
 });
