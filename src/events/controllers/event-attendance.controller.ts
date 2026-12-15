@@ -22,7 +22,6 @@ import GroupEvent from '../entities/event.entity';
 import GroupMembership from '../../groups/entities/groupMembership.entity';
 import GroupMembershipDto from '../../groups/dto/membership/group-membership.dto';
 import { getPersonFullName } from '../../crm/crm.helpers';
-import { MembershipType } from '../../groups/enums/membership-type.enum';
 import EventAttendanceSearchDto from '../dto/event-attendance-search.dto';
 import { EventAttendanceDto } from '../dto/event-attendance.dto';
 import { EventAttendanceCreateDto } from '../dto/event-attendance-create.dto';
