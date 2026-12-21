@@ -6,7 +6,7 @@ import GroupCategory from 'src/groups/entities/groupCategory.entity';
 import { Tenant } from 'src/tenants/entities/tenant.entity';
 import { GroupPrivacy } from 'src/groups/enums/groupPrivacy';
 import GroupMembership from 'src/groups/entities/groupMembership.entity';
-import { GroupRole } from 'src/groups/enums/groupRole';
+import { MembershipType } from 'src/groups/enums/membership-type.enum';
 import { User } from 'src/users/entities/user.entity';
 
 // ---------------------------------------------------------------------------
@@ -868,9 +868,12 @@ export class WhmGroupTreeSeedService {
 
     if (existing) {
       // Repair if the membership is inactive or not Leader
-      if (!existing.isActive || existing.role !== GroupRole.Leader) {
+      if (
+        !existing.isActive ||
+        existing.membershipType !== MembershipType.Leader
+      ) {
         existing.isActive = true;
-        existing.role = GroupRole.Leader;
+        existing.membershipType = MembershipType.Leader;
         await this.membershipRepo.save(existing);
         Logger.log('[WHM] Repaired admin membership on Worship Harvest');
       }
@@ -881,7 +884,7 @@ export class WhmGroupTreeSeedService {
       this.membershipRepo.create({
         contactId: user.contactId,
         groupId: movement.id,
-        role: GroupRole.Leader,
+        membershipType: MembershipType.Leader,
         isActive: true,
       }),
     );

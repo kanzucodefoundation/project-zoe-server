@@ -14,7 +14,7 @@ import UserRoles from './entities/userRoles.entity';
 import Person from '../crm/entities/person.entity';
 import Group from '../groups/entities/group.entity';
 import GroupMembership from '../groups/entities/groupMembership.entity';
-import { GroupRole } from '../groups/enums/groupRole';
+import { MembershipType } from '../groups/enums/membership-type.enum';
 
 // TenantAwareRepository requires a real TypeORM EntityManager; intercept its
 // constructor so the test can supply mockGroupRepo without a live connection
@@ -275,7 +275,7 @@ describe('UsersService', () => {
         expect.objectContaining({
           groupId: 5,
           fobGroupId: 4,
-          leaderRole: GroupRole.Leader,
+          leaderRole: MembershipType.Leader,
         }),
       );
       expect(result).toHaveLength(1);

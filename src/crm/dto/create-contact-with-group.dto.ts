@@ -7,7 +7,7 @@ import {
   ArrayMinSize,
 } from 'class-validator';
 import { Type } from 'class-transformer';
-import { GroupRole } from '../../groups/enums/groupRole';
+import { MembershipType } from '../../groups/enums/membership-type.enum';
 import Contact from '../entities/contact.entity';
 
 class GroupAssignment {
@@ -15,8 +15,8 @@ class GroupAssignment {
   id: number; // Group ID
 
   @IsOptional()
-  @IsEnum(GroupRole)
-  role?: GroupRole;
+  @IsEnum(MembershipType)
+  role?: MembershipType;
 }
 
 export class CreateContactWithGroupDto extends Contact {

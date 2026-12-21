@@ -15,7 +15,7 @@ import ContactListDto from '../dto/contact-list.dto';
 import { SentryInterceptor } from 'src/utils/sentry.interceptor';
 import { UsersService } from 'src/users/users.service';
 import { Public } from '../../auth/decorators/public.decorator';
-import { GroupRole } from '../../groups/enums/groupRole';
+import { MembershipType } from '../../groups/enums/membership-type.enum';
 
 @UseInterceptors(SentryInterceptor)
 @ApiTags('Register')
@@ -46,7 +46,7 @@ export class RegisterController {
       roles: ['DASHBOARD', 'USER_VIEW'],
       isActive: true,
       groupId: data.groupId,
-      groupRole: GroupRole.Member,
+      groupRole: MembershipType.Member,
     });
 
     return contact;

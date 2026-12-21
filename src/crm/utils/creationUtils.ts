@@ -12,7 +12,7 @@ import Address from '../entities/address.entity';
 import { AddressCategory } from '../enums/addressCategory';
 import GooglePlaceDto from '../../vendor/google-place.dto';
 import GroupMembership from '../../groups/entities/groupMembership.entity';
-import { GroupRole } from '../../groups/enums/groupRole';
+import { MembershipType } from '../../groups/enums/membership-type.enum';
 
 export const getContactModel = (
   personDto: CreatePersonDto,
@@ -67,13 +67,13 @@ export const getContactModel = (
   if (isValidNumber(personDto.churchLocationId)) {
     const membership = new GroupMembership();
     membership.groupId = personDto.churchLocationId;
-    membership.role = GroupRole.Member;
+    membership.membershipType = MembershipType.Member;
     model.groupMemberships.push(membership);
   }
   if (isValidNumber(personDto.cellGroupId)) {
     const membership = new GroupMembership();
     membership.groupId = personDto.cellGroupId;
-    membership.role = GroupRole.Member;
+    membership.membershipType = MembershipType.Member;
     model.groupMemberships.push(membership);
   }
   return model;

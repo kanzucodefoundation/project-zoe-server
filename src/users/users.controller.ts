@@ -29,7 +29,7 @@ import {
   IssueApiKeyResponseDto,
 } from './dto/api-key.dto';
 import { GroupsService } from '../groups/services/groups.service';
-import { GroupRole } from '../groups/enums/groupRole';
+import { MembershipType } from '../groups/enums/membership-type.enum';
 
 @UseInterceptors(SentryInterceptor, TenantContextInterceptor)
 @UseGuards(JwtAuthGuard)
@@ -44,7 +44,7 @@ export class UsersController {
 
   @Get('me/groups')
   async getMyGroups(
-    @Query('role') role: GroupRole | undefined,
+    @Query('role') role: MembershipType | undefined,
     @Request() req: any,
   ): Promise<{ id: number; name: string }[]> {
     return this.groupsService.getGroupsByMembership(req.user, role);

@@ -13,7 +13,7 @@ import { FellowshipAttendance } from '../entities/fellowship-attendance.entity';
 import Contact from '../../crm/entities/contact.entity';
 import Person from '../../crm/entities/person.entity';
 import GroupMembership from '../../groups/entities/groupMembership.entity';
-import { GroupRole } from '../../groups/enums/groupRole';
+import { MembershipType } from '../../groups/enums/membership-type.enum';
 import { GroupCategoryPurpose } from '../../groups/enums/groups';
 
 describe('FellowshipAttendanceService', () => {

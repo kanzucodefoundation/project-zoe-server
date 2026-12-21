@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
 import { Connection } from 'typeorm';
@@ -79,6 +80,7 @@ describe('FundAccountabilityService', () => {
   let mockAccountabilityRepo: any;
   let mockLineItemRepo: any;
   let mockRequisitionRepo: any;
+  let mockMakerChecker: any;
 
   beforeEach(async () => {
     mockAccountabilityRepo = {
@@ -105,6 +107,13 @@ describe('FundAccountabilityService', () => {
     mockRequisitionRepo = {
       findOne: jest.fn(),
       save: jest.fn((entity: any) => Promise.resolve(entity)),
+    };
+
+    mockMakerChecker = {
+      recordAction: jest.fn().mockResolvedValue({}),
+      assertCanAdvance: jest.fn().mockResolvedValue(undefined),
+      getHistory: jest.fn().mockResolvedValue([]),
+      getConfig: jest.fn().mockResolvedValue(null),
     };
 
     const mockConnection: Partial<Connection> = {
@@ -159,11 +168,7 @@ describe('FundAccountabilityService', () => {
         },
         {
           provide: MakerCheckerService,
-          useValue: {
-            recordAction: jest.fn().mockResolvedValue({}),
-            assertCanAdvance: jest.fn().mockResolvedValue(undefined),
-            getHistory: jest.fn().mockResolvedValue([]),
-          },
+          useValue: mockMakerChecker,
         },
       ],
     }).compile();
@@ -534,6 +539,94 @@ describe('FundAccountabilityService', () => {
       expect(
         andWhereCalls.every((s) => !s.includes('beforeRequisitionId')),
       ).toBe(true);
+    });
+  });
+
+  // ─── review() ────────────────────────────────────────────────────────────
+
+  describe('review()', () => {
+    const submittedAcc = makeAccountability({
+      status: AccountabilityStatus.SUBMITTED,
+    });
+
+    it('throws BadRequestException when no config exists', async () => {
+      mockAccountabilityRepo.findOne.mockResolvedValueOnce(submittedAcc);
+      mockMakerChecker.getConfig.mockResolvedValueOnce(null);
+
+      await expect(service.review(ACC_ID, mockUser)).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+
+    it('throws ForbiddenException when the user is not the configured reviewer', async () => {
+      mockAccountabilityRepo.findOne.mockResolvedValueOnce(submittedAcc);
+      mockMakerChecker.getConfig.mockResolvedValueOnce({
+        reviewerUserId: 999,
+        approverUserId: 2,
+      });
+
+      await expect(service.review(ACC_ID, mockUser)).rejects.toThrow(
+        ForbiddenException,
+      );
+    });
+
+    it('records the review action when the user is the configured reviewer', async () => {
+      mockAccountabilityRepo.findOne.mockResolvedValueOnce(submittedAcc);
+      mockMakerChecker.getConfig.mockResolvedValueOnce({
+        reviewerUserId: mockUser.id,
+        approverUserId: 2,
+      });
+
+      await service.review(ACC_ID, mockUser);
+
+      expect(mockMakerChecker.recordAction).toHaveBeenCalledWith(
+        expect.objectContaining({ performedById: mockUser.id }),
+      );
+    });
+  });
+
+  // ─── approve() ───────────────────────────────────────────────────────────
+
+  describe('approve()', () => {
+    const submittedAcc = makeAccountability({
+      status: AccountabilityStatus.SUBMITTED,
+    });
+
+    it('throws BadRequestException when no config exists', async () => {
+      mockAccountabilityRepo.findOne.mockResolvedValueOnce(submittedAcc);
+      mockMakerChecker.getConfig.mockResolvedValueOnce(null);
+
+      await expect(service.approve(ACC_ID, mockUser)).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+
+    it('throws ForbiddenException when the user is not the configured approver', async () => {
+      mockAccountabilityRepo.findOne.mockResolvedValueOnce(submittedAcc);
+      mockMakerChecker.getConfig.mockResolvedValueOnce({
+        reviewerUserId: 1,
+        approverUserId: 999,
+      });
+
+      await expect(service.approve(ACC_ID, mockUser)).rejects.toThrow(
+        ForbiddenException,
+      );
+    });
+
+    it('records the approval action when the user is the configured approver', async () => {
+      mockAccountabilityRepo.findOne
+        .mockResolvedValueOnce(submittedAcc)
+        .mockResolvedValueOnce(submittedAcc);
+      mockMakerChecker.getConfig.mockResolvedValueOnce({
+        reviewerUserId: 1,
+        approverUserId: mockUser.id,
+      });
+
+      await service.approve(ACC_ID, mockUser);
+
+      expect(mockMakerChecker.recordAction).toHaveBeenCalledWith(
+        expect.objectContaining({ performedById: mockUser.id }),
+      );
     });
   });
 });

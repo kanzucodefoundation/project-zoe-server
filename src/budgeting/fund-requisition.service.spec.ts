@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { Connection } from 'typeorm';
 import { FundRequisitionService } from './fund-requisition.service';
 import { FundRequisition } from './entities/fund-requisition.entity';
@@ -33,6 +33,7 @@ describe('FundRequisitionService', () => {
   let service: FundRequisitionService;
   let mockRequisitionRepo: any;
   let mockBudgetRepo: any;
+  let mockMakerChecker: any;
 
   beforeEach(async () => {
     mockRequisitionRepo = {
@@ -47,6 +48,13 @@ describe('FundRequisitionService', () => {
 
     mockBudgetRepo = {
       findOne: jest.fn(),
+    };
+
+    mockMakerChecker = {
+      recordAction: jest.fn().mockResolvedValue({}),
+      assertCanAdvance: jest.fn().mockResolvedValue(undefined),
+      getHistory: jest.fn().mockResolvedValue([]),
+      getConfig: jest.fn().mockResolvedValue(null),
     };
 
     const mockConnection: Partial<Connection> = {
@@ -77,11 +85,7 @@ describe('FundRequisitionService', () => {
         },
         {
           provide: MakerCheckerService,
-          useValue: {
-            recordAction: jest.fn().mockResolvedValue({}),
-            assertCanAdvance: jest.fn().mockResolvedValue(undefined),
-            getHistory: jest.fn().mockResolvedValue([]),
-          },
+          useValue: mockMakerChecker,
         },
         {
           provide: FundAccountabilityService,
@@ -192,6 +196,104 @@ describe('FundRequisitionService', () => {
 
       const savedReq = mockRequisitionRepo.save.mock.calls[0][0];
       expect(savedReq.status).toBe(RequisitionStatus.DRAFT);
+    });
+  });
+
+  // ─── review() ────────────────────────────────────────────────────────────
+
+  describe('review()', () => {
+    const submittedReq = {
+      id: 1,
+      groupId: GROUP_ID,
+      status: RequisitionStatus.SUBMITTED,
+      lineItems: [],
+    };
+
+    it('throws BadRequestException when no config exists', async () => {
+      mockRequisitionRepo.findOne.mockResolvedValueOnce(submittedReq);
+      mockMakerChecker.getConfig.mockResolvedValueOnce(null);
+
+      await expect(service.review(1, mockUser)).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+
+    it('throws ForbiddenException when the user is not the configured reviewer', async () => {
+      mockRequisitionRepo.findOne.mockResolvedValueOnce(submittedReq);
+      mockMakerChecker.getConfig.mockResolvedValueOnce({
+        reviewerUserId: 999,
+        approverUserId: 2,
+      });
+
+      await expect(service.review(1, mockUser)).rejects.toThrow(
+        ForbiddenException,
+      );
+    });
+
+    it('records the review action when the user is the configured reviewer', async () => {
+      mockRequisitionRepo.findOne.mockResolvedValueOnce(submittedReq);
+      mockMakerChecker.getConfig.mockResolvedValueOnce({
+        reviewerUserId: mockUser.id,
+        approverUserId: 2,
+      });
+
+      await service.review(1, mockUser);
+
+      expect(mockMakerChecker.recordAction).toHaveBeenCalledWith(
+        expect.objectContaining({ performedById: mockUser.id }),
+      );
+    });
+  });
+
+  // ─── approve() ───────────────────────────────────────────────────────────
+
+  describe('approve()', () => {
+    const submittedReq = {
+      id: 1,
+      groupId: GROUP_ID,
+      status: RequisitionStatus.SUBMITTED,
+      lineItems: [],
+    };
+
+    it('throws BadRequestException when no config exists', async () => {
+      mockRequisitionRepo.findOne.mockResolvedValueOnce(submittedReq);
+      mockMakerChecker.getConfig.mockResolvedValueOnce(null);
+
+      await expect(service.approve(1, mockUser)).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+
+    it('throws ForbiddenException when the user is not the configured approver', async () => {
+      mockRequisitionRepo.findOne.mockResolvedValueOnce(submittedReq);
+      mockMakerChecker.getConfig.mockResolvedValueOnce({
+        reviewerUserId: 1,
+        approverUserId: 999,
+      });
+
+      await expect(service.approve(1, mockUser)).rejects.toThrow(
+        ForbiddenException,
+      );
+    });
+
+    it('records the approval action when the user is the configured approver', async () => {
+      mockRequisitionRepo.findOne
+        .mockResolvedValueOnce(submittedReq) // findOne in approve()
+        .mockResolvedValueOnce(submittedReq); // findOne in the return value at the end
+      mockMakerChecker.getConfig.mockResolvedValueOnce({
+        reviewerUserId: 1,
+        approverUserId: mockUser.id,
+      });
+      mockRequisitionRepo.save.mockResolvedValueOnce({
+        ...submittedReq,
+        status: RequisitionStatus.APPROVED,
+      });
+
+      await service.approve(1, mockUser);
+
+      expect(mockMakerChecker.recordAction).toHaveBeenCalledWith(
+        expect.objectContaining({ performedById: mockUser.id }),
+      );
     });
   });
 });

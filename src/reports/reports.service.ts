@@ -35,7 +35,7 @@ import { ReportSubmissionData } from './entities/report.submission.data.entity';
 import { GroupCategoryNames } from 'src/groups/enums/groups';
 import { GroupCategoryPurpose } from 'src/groups/enums/groups';
 import GroupMembership from 'src/groups/entities/groupMembership.entity';
-import { GroupRole } from 'src/groups/enums/groupRole';
+import { MembershipType } from 'src/groups/enums/membership-type.enum';
 import { ReportStatus } from './enums/report.enum';
 import { AppLogger, ContextLogger } from 'src/utils/app-logger.service';
 import { TenantContext } from '../shared/tenant/tenant-context';
@@ -153,7 +153,7 @@ export class ReportsService {
     const leaderMemberships = await this.groupMembershipRepo.find({
       where: {
         groupId: In(groupIds),
-        role: GroupRole.Leader,
+        membershipType: MembershipType.Leader,
         isActive: true,
         group: { tenant: { id: tenantId } as any },
       },
@@ -1805,7 +1805,7 @@ export class ReportsService {
       const memberships = await this.groupMembershipRepo.find({
         where: {
           contactId: user.contactId,
-          role: GroupRole.Leader,
+          membershipType: MembershipType.Leader,
         },
         select: ['groupId'],
       });
@@ -2108,7 +2108,7 @@ export class ReportsService {
     const leaderMemberships = await this.groupMembershipRepo.find({
       where: {
         groupId: In(groupIds),
-        role: GroupRole.Leader,
+        membershipType: MembershipType.Leader,
         isActive: true,
         group: { tenant: { id: this.tenantContext.requireTenant() } as any },
       },

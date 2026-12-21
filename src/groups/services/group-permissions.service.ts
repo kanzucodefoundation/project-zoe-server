@@ -1,8 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { Connection, In,  Repository } from 'typeorm';
+import { Connection, In, Repository } from 'typeorm';
 import Group from '../entities/group.entity';
 import GroupMembership from '../entities/groupMembership.entity';
-import { GroupRole } from '../enums/groupRole';
+import { MembershipType } from '../enums/membership-type.enum';
 import { GroupCategoryPurpose } from '../enums/groups';
 import ClientFriendlyException from '../../shared/exceptions/client-friendly.exception';
 import { roleAdmin } from '../../auth/constants';
@@ -39,7 +39,7 @@ export class GroupPermissionsService {
     const directLeadership = await this.membershipRepository.count({
       where: {
         contactId: user.contactId,
-        role: GroupRole.Leader,
+        membershipType: MembershipType.Leader,
         groupId: groupId,
       },
     });
@@ -80,7 +80,7 @@ export class GroupPermissionsService {
       const parentLeadership = await this.membershipRepository.count({
         where: {
           contactId: user.contactId,
-          role: GroupRole.Leader,
+          membershipType: MembershipType.Leader,
           groupId: In(ancestorIds),
         },
       });
@@ -119,7 +119,7 @@ export class GroupPermissionsService {
       select: ['groupId'],
       where: {
         contactId: user.contactId,
-        role: GroupRole.Leader,
+        membershipType: MembershipType.Leader,
       },
     });
     const membershipIds = membershipData

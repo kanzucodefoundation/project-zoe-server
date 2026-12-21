@@ -24,7 +24,7 @@ import {
   GroupCategoryNames,
   GroupCategoryPurpose,
 } from '../groups/enums/groups';
-import { GroupRole } from '../groups/enums/groupRole';
+import { MembershipType } from '../groups/enums/membership-type.enum';
 import { TaskType } from '../tasks/enums/task-type.enum';
 import { TaskStatus } from '../tasks/enums/task-status.enum';
 import { ContactActivityType } from '../crm/enums/contact-activity-type.enum';
@@ -182,7 +182,7 @@ export class ServiceRecordingService {
     const membership = this.groupMembershipRepository.create({
       contact: { id: contactId } as any,
       group: { id: locationGroupId } as any,
-      role: GroupRole.Member,
+      membershipType: MembershipType.Member,
       isActive: true,
     });
     await this.groupMembershipRepository.save(membership);

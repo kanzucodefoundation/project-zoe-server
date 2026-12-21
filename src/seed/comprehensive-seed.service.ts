@@ -29,7 +29,7 @@ import { EmailCategory } from 'src/crm/enums/emailCategory';
 import { Gender } from 'src/crm/enums/gender';
 import { PhoneCategory } from 'src/crm/enums/phoneCategory';
 import { AddressCategory } from 'src/crm/enums/addressCategory';
-import { GroupRole } from 'src/groups/enums/groupRole';
+import { MembershipType } from 'src/groups/enums/membership-type.enum';
 import { GroupPrivacy } from 'src/groups/enums/groupPrivacy';
 import { GroupCategoryPurpose } from 'src/groups/enums/groups';
 import {
@@ -546,10 +546,10 @@ export class ComprehensiveSeedService {
           membership.contactId = contact.id;
           membership.group = group;
           membership.groupId = group.id;
-          membership.role =
+          membership.membershipType =
             contactData.role === 'Leader' || contactData.role === 'Co-Leader'
-              ? GroupRole.Leader
-              : GroupRole.Member;
+              ? MembershipType.Leader
+              : MembershipType.Member;
           await this.groupMembershipRepository.save(membership);
         }
       }

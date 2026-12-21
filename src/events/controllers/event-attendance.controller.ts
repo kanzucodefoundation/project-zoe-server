@@ -22,7 +22,6 @@ import GroupEvent from '../entities/event.entity';
 import GroupMembership from '../../groups/entities/groupMembership.entity';
 import GroupMembershipDto from '../../groups/dto/membership/group-membership.dto';
 import { getPersonFullName } from '../../crm/crm.helpers';
-import { GroupRole } from '../../groups/enums/groupRole';
 import EventAttendanceSearchDto from '../dto/event-attendance-search.dto';
 import { EventAttendanceDto } from '../dto/event-attendance.dto';
 import { EventAttendanceCreateDto } from '../dto/event-attendance-create.dto';
@@ -67,7 +66,7 @@ export class EventsAttendanceController {
           name: getPersonFullName(it.contact.person),
         },
         contactId: it.contactId,
-        role: GroupRole[it.role],
+        membershipType: it.membershipType,
         joinedAt: (it as any).joinedAt || new Date(), // Fallback for existing data
         leftAt: (it as any).leftAt,
         isActive: (it as any).isActive !== false, // Default to true for existing data

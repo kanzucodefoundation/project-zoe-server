@@ -10,7 +10,7 @@ import {
 } from 'typeorm';
 import Group from './group.entity';
 
-import { GroupRole } from '../enums/groupRole';
+import { MembershipType } from '../enums/membership-type.enum';
 import Contact from '../../crm/entities/contact.entity';
 
 @Entity()
@@ -35,10 +35,10 @@ export default class GroupMembership {
 
   @Column({
     type: 'enum',
-    enum: GroupRole,
+    enum: MembershipType,
     nullable: true,
   })
-  role: GroupRole;
+  membershipType: MembershipType;
 
   @CreateDateColumn({ type: 'timestamp' })
   joinedAt: Date;

@@ -4,7 +4,7 @@ import { Connection } from 'typeorm';
 import GroupMembership from '../entities/groupMembership.entity';
 import Group from '../entities/group.entity';
 import { AppLogger } from '../../utils/app-logger.service';
-import { GroupRole } from '../enums/groupRole';
+import { MembershipType } from '../enums/membership-type.enum';
 import { BadRequestException } from '@nestjs/common';
 
 describe('GroupsMembershipService', () => {
@@ -121,7 +121,7 @@ describe('GroupsMembershipService', () => {
     const inserted = await service.create({
       groupId: 9,
       members: [51, 7],
-      role: GroupRole.Member,
+      role: MembershipType.Member,
     });
 
     expect(inserted).toBe(2);
@@ -130,13 +130,13 @@ describe('GroupsMembershipService', () => {
       {
         groupId: 9,
         contactId: 51,
-        role: GroupRole.Member,
+        membershipType: MembershipType.Member,
         isActive: true,
       },
       {
         groupId: 9,
         contactId: 7,
-        role: GroupRole.Member,
+        membershipType: MembershipType.Member,
         isActive: true,
       },
     ]);
@@ -150,7 +150,7 @@ describe('GroupsMembershipService', () => {
           created: 2,
           reactivated: 0,
           contactIds: [51, 7],
-          role: GroupRole.Member,
+          role: MembershipType.Member,
         }),
       }),
     );
@@ -162,13 +162,17 @@ describe('GroupsMembershipService', () => {
         id: 55,
         groupId: 9,
         contactId: 51,
-        role: GroupRole.Leader,
+        membershipType: MembershipType.Leader,
         isActive: true,
       },
     ]);
 
     await expect(
-      service.create({ groupId: 9, members: [51], role: GroupRole.Member }),
+      service.create({
+        groupId: 9,
+        members: [51],
+        role: MembershipType.Member,
+      }),
     ).rejects.toThrow(BadRequestException);
   });
 
@@ -178,7 +182,7 @@ describe('GroupsMembershipService', () => {
         id: 55,
         groupId: 9,
         contactId: 51,
-        role: GroupRole.Leader,
+        membershipType: MembershipType.Leader,
         isActive: false,
         leftAt: new Date(),
       },
@@ -187,7 +191,7 @@ describe('GroupsMembershipService', () => {
     const inserted = await service.create({
       groupId: 9,
       members: [51],
-      role: GroupRole.Leader,
+      role: MembershipType.Leader,
     });
 
     expect(inserted).toBe(1);
@@ -198,7 +202,7 @@ describe('GroupsMembershipService', () => {
       id: 201,
       groupId: 9,
       contactId: 51,
-      role: GroupRole.Member,
+      membershipType: MembershipType.Member,
       joinedAt: new Date('2024-01-02T00:00:00.000Z'),
       leftAt: null,
       isActive: true,
@@ -255,7 +259,7 @@ describe('GroupsMembershipService', () => {
         id: 101,
         groupId: 9,
         contactId: 51,
-        role: GroupRole.Member,
+        membershipType: MembershipType.Member,
         isActive: true,
         contact: {
           id: 51,
@@ -271,7 +275,7 @@ describe('GroupsMembershipService', () => {
         id: 102,
         groupId: 10,
         contactId: 52,
-        role: GroupRole.Leader,
+        membershipType: MembershipType.Leader,
         isActive: true,
         contact: {
           id: 52,

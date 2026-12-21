@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   Logger,
@@ -436,6 +437,22 @@ export class FundAccountabilityService {
       );
     }
 
+    const config = await this.makerChecker.getConfig(
+      tenantId,
+      acc.groupId,
+      MakerCheckerEntityType.ACCOUNTABILITY,
+    );
+    if (!config) {
+      throw new BadRequestException(
+        'No approval configuration found for this accountability.',
+      );
+    }
+    if (config.reviewerUserId !== user.id) {
+      throw new ForbiddenException(
+        'You are not the configured reviewer for this accountability.',
+      );
+    }
+
     await this.makerChecker.assertCanAdvance(
       tenantId,
       MakerCheckerEntityType.ACCOUNTABILITY,
@@ -468,6 +485,22 @@ export class FundAccountabilityService {
     if (acc.status !== AccountabilityStatus.SUBMITTED) {
       throw new BadRequestException(
         'Only SUBMITTED accountabilities can be approved.',
+      );
+    }
+
+    const config = await this.makerChecker.getConfig(
+      tenantId,
+      acc.groupId,
+      MakerCheckerEntityType.ACCOUNTABILITY,
+    );
+    if (!config) {
+      throw new BadRequestException(
+        'No approval configuration found for this accountability.',
+      );
+    }
+    if (config.approverUserId !== user.id) {
+      throw new ForbiddenException(
+        'You are not the configured approver for this accountability.',
       );
     }
 
