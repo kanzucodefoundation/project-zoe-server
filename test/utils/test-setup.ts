@@ -11,7 +11,7 @@ import { Tenant } from '../../src/tenants/entities/tenant.entity';
 import { Report } from '../../src/reports/entities/report.entity';
 import { ReportSubmission } from '../../src/reports/entities/report.submission.entity';
 import { ContactCategory } from '../../src/crm/enums/contactCategory';
-import { GroupRole } from '../../src/groups/enums/groupRole';
+import { MembershipType } from '../../src/groups/enums/membership-type.enum';
 import { GroupPrivacy } from '../../src/groups/enums/groupPrivacy';
 import { ReportFrequency } from '../../src/reports/enums/report.enum';
 
@@ -147,14 +147,14 @@ export const createTestGroupMembership = async (
   dataSource: DataSource,
   contactId: number,
   groupId: number,
-  role: GroupRole = GroupRole.Member,
+  role: MembershipType = MembershipType.Member,
 ): Promise<GroupMembership> => {
   const membershipRepo = dataSource.getRepository(GroupMembership);
 
   const membership = membershipRepo.create({
     contact: { id: contactId },
     group: { id: groupId },
-    role,
+    membershipType: role,
     isActive: true,
     joinedAt: new Date(),
   });
@@ -259,7 +259,7 @@ export const createCompleteTestSetup = async (
     dataSource,
     contact.id,
     group.id,
-    GroupRole.Member,
+    MembershipType.Member,
   );
 
   // Create report

@@ -17,7 +17,7 @@ import {
   cleanupTestData,
   initializeJwtService,
 } from './utils/test-setup';
-import { GroupRole } from '../src/groups/enums/groupRole';
+import { MembershipType } from '../src/groups/enums/membership-type.enum';
 import { GroupPrivacy } from '../src/groups/enums/groupPrivacy';
 
 /**
@@ -400,7 +400,7 @@ describe('Groups (e2e)', () => {
 
       const memberData = {
         contactId: newContact.id,
-        role: GroupRole.Member,
+        role: MembershipType.Member,
       };
 
       const response = await request(app.getHttpServer())
@@ -419,7 +419,7 @@ describe('Groups (e2e)', () => {
        */
       const memberData = {
         contactId: tenantAContact.id,
-        role: GroupRole.Member,
+        role: MembershipType.Member,
       };
 
       const response = await request(app.getHttpServer())
@@ -440,7 +440,7 @@ describe('Groups (e2e)', () => {
         .set('Authorization', `Bearer ${tenantAOwner.token}`)
         .send({
           // Missing required contactId
-          role: GroupRole.Member,
+          role: MembershipType.Member,
         });
 
       expect([400, 422]).toContain(response.status);
@@ -453,7 +453,7 @@ describe('Groups (e2e)', () => {
        */
       const memberData = {
         contactId: tenantAContact.id,
-        role: GroupRole.Member,
+        role: MembershipType.Member,
       };
 
       // Try to add the same contact that's already a member
@@ -483,7 +483,7 @@ describe('Groups (e2e)', () => {
         dataSource,
         testContact.id,
         tenantAGroup.id,
-        GroupRole.Member,
+        MembershipType.Member,
       );
     });
 
@@ -493,7 +493,7 @@ describe('Groups (e2e)', () => {
        * Why: Core functionality - promoting/demoting members
        */
       const updateData = {
-        role: GroupRole.Leader,
+        role: MembershipType.Leader,
       };
 
       const response = await request(app.getHttpServer())
@@ -510,7 +510,7 @@ describe('Groups (e2e)', () => {
        * Why: Users cannot modify other tenants' group memberships
        */
       const updateData = {
-        role: GroupRole.Leader,
+        role: MembershipType.Leader,
       };
 
       const response = await request(app.getHttpServer())
@@ -553,7 +553,7 @@ describe('Groups (e2e)', () => {
         dataSource,
         testContact.id,
         tenantAGroup.id,
-        GroupRole.Member,
+        MembershipType.Member,
       );
     });
 
@@ -629,7 +629,9 @@ describe('Groups (e2e)', () => {
        * Why: Filter members by their roles (leaders, members, etc.)
        */
       const response = await request(app.getHttpServer())
-        .get(`/api/groups/${tenantAGroup.id}/members?role=${GroupRole.Leader}`)
+        .get(
+          `/api/groups/${tenantAGroup.id}/members?role=${MembershipType.Leader}`,
+        )
         .set('Authorization', `Bearer ${tenantAOwner.token}`)
         .expect(200);
 
@@ -694,7 +696,7 @@ describe('Groups (e2e)', () => {
 
       const memberData = {
         contactId: newContact.id,
-        role: GroupRole.Member,
+        role: MembershipType.Member,
       };
 
       // Create multiple concurrent membership operations
