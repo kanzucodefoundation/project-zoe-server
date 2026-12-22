@@ -176,3 +176,52 @@ with the parent, and `'SET NULL'` only on explicitly nullable relations.
 values. If a category already exists without a purpose, the seed will stamp the
 correct purpose on it — making it safe to re-run after the `purpose` column is
 added in production.
+
+---
+
+## 7. Authorization
+
+Hierarchical scoped RBAC. `Role` defines a named set of permission constants.
+`RoleAssignment` scopes a `Role` to a `User` at a `Group`; permissions cascade
+to all descendant groups via `GroupTreeService`.
+
+### Two-layer model — understand both
+
+| Question | Answered by |
+|----------|-------------|
+| Who leads this group? | `GroupMembership.membershipType = Leader` |
+| Send SMS to all location pastors | `GroupMembership` where membershipType = Leader and category.purpose = location |
+| Can this user approve a budget? | `RoleAssignment` → `AuthorizationService.hasPermission` |
+| Which groups can this user see finance data for? | `AuthorizationService.getGroupIdsByPermission(user, VIEW_BUDGET)` |
+
+`GroupMembership.membershipType` is identity/roster only. All permission checks
+go through `AuthorizationService`.
+
+### Permission constants
+
+All 28 constants are in `src/authorization/authorization.constants.ts`.
+Code must check permission keys, never role names.
+
+### Using AuthorizationService in a feature module
+
+1. Import `AuthorizationModule` in your feature module
+2. Inject `AuthorizationService` in your service
+3. Use `assertPermission(user, PERMISSION_KEY, groupId)` for mutations
+4. Use `getGroupIdsByPermission(user, PERMISSION_KEY)` for list/query scoping
+
+Example:
+```typescript
+await this.authorization.assertPermission(user, 'APPROVE_BUDGET', budget.groupId);
+```
+
+### Legacy system
+
+`GroupPermissionsService` and the old `Roles`/`UserRoles` entities remain active
+for all modules not yet migrated. Do not remove them. Migrate module by module.
+
+### Starter roles (seeded for all tenants)
+
+Fellowship Leader, Location Pastor, FOB Leader, Regional Leader,
+Location Finance Admin, FOB Finance Admin, Tenant Admin.
+Defined in `AUTHORIZATION_DESIGN.md`. Seeded via `SeedService.createStarterRoles`
+for new tenants and via migration `1796660000011` for WHM.

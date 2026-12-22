@@ -22,25 +22,23 @@ import { appEntities } from '../config';
 import { PhonesService } from './phones.service';
 import { AddressesService } from './addresses.service';
 import { TenantHeaderMiddleware } from 'src/middleware/tenant-header.middleware';
-import { GroupsMembershipService } from 'src/groups/services/group-membership.service';
-import { GroupsService } from 'src/groups/services/groups.service';
-import { GroupPermissionsService } from 'src/groups/services/group-permissions.service';
-import { GroupTreeService } from 'src/groups/services/group-tree.service';
 import { TenantContextInterceptor } from '../interceptors/tenant-context.interceptor';
 import { AppLogger } from 'src/utils/app-logger.service';
 import { VendorModule } from 'src/vendor/vendor.module';
 import { ServiceRecordingService } from 'src/service-recording/service-recording.service';
+import { GroupsModule } from 'src/groups/groups.module';
 
 @Global()
 @Module({
-  imports: [HttpModule, TypeOrmModule.forFeature(appEntities), VendorModule],
+  imports: [
+    HttpModule,
+    TypeOrmModule.forFeature(appEntities),
+    VendorModule,
+    GroupsModule,
+  ],
   providers: [
     ContactsService,
     GoogleService,
-    GroupsMembershipService,
-    GroupsService,
-    GroupPermissionsService,
-    GroupTreeService,
     GroupFinderService,
     PhonesService,
     AddressesService,
