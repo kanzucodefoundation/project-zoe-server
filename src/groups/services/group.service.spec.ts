@@ -11,6 +11,7 @@ import { AfricasTalkingService } from '../../vendor/africas-talking.service';
 import Group from '../entities/group.entity';
 import GroupMembership from '../entities/groupMembership.entity';
 import GroupEvent from '../../events/entities/event.entity';
+import { MembershipType } from '../enums/membership-type.enum';
 import GroupCategory from '../entities/groupCategory.entity';
 import Phone from '../../crm/entities/phone.entity';
 import { FellowshipSchedule } from '../../attendance/entities/fellowship-schedule.entity';
@@ -468,6 +469,27 @@ describe('GroupsService', () => {
 
       expect(result).toEqual([]);
       expect(mockRepositories.group.createQueryBuilder).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('getGroupsByMembership', () => {
+    it('filters on membershipType when a role is requested', async () => {
+      mockRepositories.membership.find.mockResolvedValueOnce([]);
+
+      await service.getGroupsByMembership(
+        { contactId: 7 },
+        MembershipType.Leader,
+      );
+
+      expect(mockRepositories.membership.find).toHaveBeenCalledWith({
+        where: {
+          contactId: 7,
+          isActive: true,
+          group: { tenant: { id: 1 } },
+          membershipType: MembershipType.Leader,
+        },
+        select: ['groupId'],
+      });
     });
   });
 });

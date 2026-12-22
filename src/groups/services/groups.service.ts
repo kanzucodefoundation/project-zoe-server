@@ -8,6 +8,7 @@ import {
   MoreThanOrEqual,
   Repository,
   DataSource,
+  FindOptionsWhere,
   TreeRepository,
   Not,
 } from 'typeorm';
@@ -1240,12 +1241,12 @@ export class GroupsService {
     if (!user?.contactId) return [];
 
     const tenantId = this.tenantContext.requireTenant();
-    const where: any = {
+    const where: FindOptionsWhere<GroupMembership> = {
       contactId: user.contactId,
       isActive: true,
       group: { tenant: { id: tenantId } },
     };
-    if (role) where.role = role;
+    if (role) where.membershipType = role;
 
     const memberships = await this.membershipRepository.find({
       where,
