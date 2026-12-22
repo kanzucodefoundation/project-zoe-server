@@ -17,7 +17,7 @@ import {
   cleanupTestData,
   initializeJwtService,
 } from './utils/test-setup';
-import { GroupRole } from '../src/groups/enums/groupRole';
+import { MembershipType } from '../src/groups/enums/membership-type.enum';
 import { ContactCategory } from '../src/crm/enums/contactCategory';
 
 /**
@@ -193,7 +193,7 @@ describe('CRM Contacts (e2e)', () => {
         groups: [
           {
             id: tenantAGroup1.id,
-            role: GroupRole.Member,
+            role: MembershipType.Member,
           },
         ],
       };
@@ -222,11 +222,11 @@ describe('CRM Contacts (e2e)', () => {
         groups: [
           {
             id: tenantAGroup1.id,
-            role: GroupRole.Member,
+            role: MembershipType.Member,
           },
           {
             id: tenantAGroup2.id,
-            role: GroupRole.Leader,
+            role: MembershipType.Leader,
           },
         ],
       };
@@ -274,7 +274,7 @@ describe('CRM Contacts (e2e)', () => {
         groups: [
           {
             id: tenantBGroup.id, // Different tenant group
-            role: GroupRole.Member,
+            role: MembershipType.Member,
           },
         ],
       };
@@ -315,7 +315,7 @@ describe('CRM Contacts (e2e)', () => {
         groups: [
           {
             id: tenantAGroup1.id,
-            role: GroupRole.Member,
+            role: MembershipType.Member,
           },
         ],
       };
@@ -345,7 +345,7 @@ describe('CRM Contacts (e2e)', () => {
         dataSource,
         testContact.id,
         tenantAGroup1.id,
-        GroupRole.Member,
+        MembershipType.Member,
       );
     });
 
@@ -377,11 +377,11 @@ describe('CRM Contacts (e2e)', () => {
         groups: [
           {
             id: tenantAGroup1.id,
-            role: GroupRole.Leader, // Changed role
+            role: MembershipType.Leader, // Changed role
           },
           {
             id: tenantAGroup2.id,
-            role: GroupRole.Member, // New group
+            role: MembershipType.Member, // New group
           },
         ],
       };
@@ -403,7 +403,7 @@ describe('CRM Contacts (e2e)', () => {
         groups: [
           {
             id: tenantAGroup2.id, // Different group
-            role: GroupRole.Member,
+            role: MembershipType.Member,
           },
         ],
       };
@@ -458,7 +458,7 @@ describe('CRM Contacts (e2e)', () => {
         groups: [
           {
             id: tenantBGroup.id, // Different tenant group
-            role: GroupRole.Member,
+            role: MembershipType.Member,
           },
         ],
       };
@@ -480,7 +480,7 @@ describe('CRM Contacts (e2e)', () => {
         groups: [
           {
             id: tenantAGroup1.id, // Same group
-            role: GroupRole.Leader, // Changed role
+            role: MembershipType.Leader, // Changed role
           },
         ],
       };
@@ -575,7 +575,7 @@ describe('CRM Contacts (e2e)', () => {
         dataSource,
         deleteTestContact.id,
         tenantAGroup1.id,
-        GroupRole.Member,
+        MembershipType.Member,
       );
     });
 
@@ -747,13 +747,13 @@ describe('CRM Contacts (e2e)', () => {
             firstName: 'Import',
             lastName: 'Test1',
             email: 'import1@example.com',
-            groups: [{ id: tenantAGroup1.id, role: GroupRole.Member }],
+            groups: [{ id: tenantAGroup1.id, role: MembershipType.Member }],
           },
           {
             firstName: 'Import',
             lastName: 'Test2',
             email: 'import2@example.com',
-            groups: [{ id: tenantAGroup1.id, role: GroupRole.Member }],
+            groups: [{ id: tenantAGroup1.id, role: MembershipType.Member }],
           },
         ],
       };
@@ -847,7 +847,7 @@ describe('CRM Contacts (e2e)', () => {
         groups: [
           {
             id: tenantAGroup1.id,
-            role: GroupRole.Member,
+            role: MembershipType.Member,
           },
         ],
       };
@@ -879,7 +879,7 @@ describe('CRM Contacts (e2e)', () => {
         firstName: 'Duplicate',
         lastName: 'Email',
         email: 'duplicate@example.com',
-        groups: [{ id: tenantAGroup1.id, role: GroupRole.Member }],
+        groups: [{ id: tenantAGroup1.id, role: MembershipType.Member }],
       };
 
       // Create first contact
@@ -913,7 +913,7 @@ describe('CRM Contacts (e2e)', () => {
         lastName: 'Test',
         email: 'category@example.com',
         category: 'InvalidCategory',
-        groups: [{ id: tenantAGroup1.id, role: GroupRole.Member }],
+        groups: [{ id: tenantAGroup1.id, role: MembershipType.Member }],
       };
 
       const response = await request(app.getHttpServer())
@@ -933,7 +933,7 @@ describe('CRM Contacts (e2e)', () => {
         firstName: 'Concurrent',
         lastName: 'Test',
         email: 'concurrent@example.com',
-        groups: [{ id: tenantAGroup1.id, role: GroupRole.Member }],
+        groups: [{ id: tenantAGroup1.id, role: MembershipType.Member }],
       };
 
       // Create multiple concurrent contact creation requests

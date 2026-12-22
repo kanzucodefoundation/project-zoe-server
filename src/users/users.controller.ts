@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   Param,
+  ParseEnumPipe,
   ParseIntPipe,
   Patch,
   Post,
@@ -44,7 +45,8 @@ export class UsersController {
 
   @Get('me/groups')
   async getMyGroups(
-    @Query('role') role: MembershipType | undefined,
+    @Query('role', new ParseEnumPipe(MembershipType, { optional: true }))
+    role: MembershipType | undefined,
     @Request() req: any,
   ): Promise<{ id: number; name: string }[]> {
     return this.groupsService.getGroupsByMembership(req.user, role);
