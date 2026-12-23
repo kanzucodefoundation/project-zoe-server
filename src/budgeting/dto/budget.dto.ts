@@ -22,6 +22,7 @@ export interface BudgetLineItemDisplay {
   quantity: number | null;
   unitCost: number | null;
   budgetedAmount: number;
+  previousYearExpenditure: number | null;
   assumptions: string | null;
   expectedMonth: number | null;
   sortOrder: number;
@@ -77,6 +78,14 @@ export class CreateBudgetLineItemDto {
   @ApiProperty()
   @IsNumber()
   budgetedAmount: number;
+
+  @ApiPropertyOptional({
+    description: "Previous fiscal year's expenditure (reference only)",
+  })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  previousYearExpenditure?: number;
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -167,6 +176,18 @@ export class SearchBudgetDto {
   @IsOptional()
   @IsString()
   status?: string;
+}
+
+export class BudgetSheetTemplateQueryDto {
+  @ApiPropertyOptional({
+    description: 'Fiscal year being budgeted for. Defaults to current year.',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(2000)
+  @Max(2100)
+  fiscalYear?: number;
 }
 
 export class BudgetGapsQueryDto {
