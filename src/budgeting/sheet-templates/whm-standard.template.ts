@@ -1,14 +1,19 @@
 /**
  * WHM-specific budget sheet template.
  *
- * Parses the standard 7-column layout used across WHM location budget sheets:
+ * Parses the standard column layout used across WHM location budget sheets:
  *   col A — account code (blank for income/capex rows; "E110" etc. for section headers)
  *   col B — description / section header
  *   col C — unit type (Monthly, Annual, etc.)
  *   col D — quantity
  *   col E — unit cost
  *   col F — total / budgeted amount (or computed from D×E)
- *   col G — assumptions / notes
+ *   col G — previous year's expenditure, e.g. "2026 EXPENDITURE" on a 2027 budget
+ *           (reference only, not imported)
+ *   col H — assumptions / notes
+ *
+ * Older sheets have no previous-year column and keep assumptions in col G; the
+ * parser tells the two layouts apart by the col G header.
  *
  * INCOME_CODE_MAP and CAPITAL_CODE_MAP are derived from WHM's chart of accounts
  * (Y-codes = income, A-codes = assets/capex). They are intentionally hardcoded here
@@ -180,6 +185,17 @@ function normalizeUnitType(
 // Parser
 // ---------------------------------------------------------------------------
 
+const PREVIOUS_YEAR_HEADER = /^\d{4}\s+expenditure$/i;
+
+/** Column holding assumptions: H when col G is "<year> EXPENDITURE", else G. */
+function findAssumptionsColumn(ws: ExcelJS.Worksheet): number {
+  for (let r = 1; r <= ws.rowCount; r++) {
+    const header = extractString(ws.getRow(r).getCell(7));
+    if (header && PREVIOUS_YEAR_HEADER.test(header)) return 8;
+  }
+  return 7;
+}
+
 export function parseWhmSheet(ws: ExcelJS.Worksheet): ParseSheetResult {
   const items: ParsedLineItem[] = [];
   const warnings: string[] = [];
@@ -188,6 +204,7 @@ export function parseWhmSheet(ws: ExcelJS.Worksheet): ParseSheetResult {
   let inIncome = false;
   let inExpenditure = false;
 
+  const assumptionsColumn = findAssumptionsColumn(ws);
   const skippedIncomeDescriptions: string[] = [];
   const skippedCapexDescriptions: string[] = [];
 
@@ -199,7 +216,7 @@ export function parseWhmSheet(ws: ExcelJS.Worksheet): ParseSheetResult {
     const col4 = extractNumber(row.getCell(4));
     const col5 = extractNumber(row.getCell(5));
     const col6 = extractNumber(row.getCell(6));
-    const col7 = extractString(row.getCell(7));
+    const assumptions = extractString(row.getCell(assumptionsColumn));
 
     if (col2 && col2.toLowerCase().trim() === 'capital expenditure') {
       inCapitalExpenditure = true;
@@ -255,7 +272,7 @@ export function parseWhmSheet(ws: ExcelJS.Worksheet): ParseSheetResult {
         quantity: col4 > 0 ? col4 : null,
         unitCost: col5 > 0 ? col5 : null,
         budgetedAmount: amount,
-        assumptions: col7,
+        assumptions,
       });
     } else if (inIncome) {
       const yCode = INCOME_CODE_MAP[col2.toLowerCase().trim()];
@@ -272,7 +289,7 @@ export function parseWhmSheet(ws: ExcelJS.Worksheet): ParseSheetResult {
         quantity: null,
         unitCost: null,
         budgetedAmount: amount,
-        assumptions: col7,
+        assumptions,
       });
     } else {
       // Skip section summary rows: non-zero total but no qty and no unit cost
@@ -288,7 +305,7 @@ export function parseWhmSheet(ws: ExcelJS.Worksheet): ParseSheetResult {
         quantity: col4 > 0 ? col4 : null,
         unitCost: col5 > 0 ? col5 : null,
         budgetedAmount: computedAmount,
-        assumptions: col7,
+        assumptions,
       });
     }
   }
@@ -418,7 +435,7 @@ const CAPEX_ROWS = [
   'Investments',
 ];
 
-export function generateWhmTemplate(): ExcelJS.Workbook {
+export function generateWhmTemplate(fiscalYear: number): ExcelJS.Workbook {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Project Zoe';
   const ws = wb.addWorksheet('Budget');
@@ -430,7 +447,8 @@ export function generateWhmTemplate(): ExcelJS.Workbook {
     { key: 'd', width: 10 },
     { key: 'e', width: 14 },
     { key: 'f', width: 16 },
-    { key: 'g', width: 36 },
+    { key: 'g', width: 20 },
+    { key: 'h', width: 36 },
   ];
 
   const HEADER_FILL: ExcelJS.Fill = {
@@ -459,7 +477,7 @@ export function generateWhmTemplate(): ExcelJS.Workbook {
     size: 14,
     color: { argb: 'FF1F3864' },
   };
-  ws.mergeCells(`A${r - 1}:G${r - 1}`);
+  ws.mergeCells(`A${r - 1}:H${r - 1}`);
 
   // Instruction row
   const instrRow = ws.getRow(r++);
@@ -471,7 +489,7 @@ export function generateWhmTemplate(): ExcelJS.Workbook {
     size: 9,
     color: { argb: 'FF666666' },
   };
-  ws.mergeCells(`A${r - 1}:G${r - 1}`);
+  ws.mergeCells(`A${r - 1}:H${r - 1}`);
 
   r++; // blank spacer
 
@@ -484,6 +502,7 @@ export function generateWhmTemplate(): ExcelJS.Workbook {
     'Qty',
     'Unit Cost',
     'Total',
+    `${fiscalYear - 1} EXPENDITURE`,
     'Assumptions',
   ].forEach((h, i) => {
     const cell = colHeaderRow.getCell(i + 1);
@@ -500,7 +519,7 @@ export function generateWhmTemplate(): ExcelJS.Workbook {
   incomeHeaderRow.getCell(2).value = 'INCOME';
   incomeHeaderRow.getCell(2).font = { bold: true };
   incomeHeaderRow.getCell(2).fill = SECTION_FILL;
-  for (let c = 1; c <= 7; c++) {
+  for (let c = 1; c <= 8; c++) {
     ws.getRow(r - 1).getCell(c).fill = SECTION_FILL;
   }
 
@@ -510,6 +529,7 @@ export function generateWhmTemplate(): ExcelJS.Workbook {
     row.getCell(3).value = 'Annual';
     row.getCell(3).alignment = { horizontal: 'center' };
     row.getCell(6).numFmt = '#,##0';
+    row.getCell(7).numFmt = '#,##0';
   }
 
   r++; // blank spacer
@@ -518,7 +538,7 @@ export function generateWhmTemplate(): ExcelJS.Workbook {
   const expHeaderRow = ws.getRow(r++);
   expHeaderRow.getCell(2).value = 'EXPENDITURE';
   expHeaderRow.getCell(2).font = { bold: true };
-  for (let c = 1; c <= 7; c++) {
+  for (let c = 1; c <= 8; c++) {
     ws.getRow(r - 1).getCell(c).fill = SECTION_FILL;
   }
 
@@ -529,7 +549,7 @@ export function generateWhmTemplate(): ExcelJS.Workbook {
     groupRow.getCell(1).font = { bold: true, color: { argb: 'FF1F3864' } };
     groupRow.getCell(2).value = group.label;
     groupRow.getCell(2).font = { bold: true };
-    for (let c = 1; c <= 7; c++) {
+    for (let c = 1; c <= 8; c++) {
       groupRow.getCell(c).fill = GROUP_FILL;
     }
 
@@ -544,6 +564,7 @@ export function generateWhmTemplate(): ExcelJS.Workbook {
       row.getCell(5).numFmt = '#,##0';
       row.getCell(6).value = { formula: `D${r - 1}*E${r - 1}` };
       row.getCell(6).numFmt = '#,##0';
+      row.getCell(7).numFmt = '#,##0';
     }
 
     // One blank item row per group for adding more items
@@ -555,6 +576,7 @@ export function generateWhmTemplate(): ExcelJS.Workbook {
     blankRow.getCell(5).numFmt = '#,##0';
     blankRow.getCell(6).value = { formula: `D${r - 1}*E${r - 1}` };
     blankRow.getCell(6).numFmt = '#,##0';
+    blankRow.getCell(7).numFmt = '#,##0';
   }
 
   r++; // blank spacer
@@ -563,7 +585,7 @@ export function generateWhmTemplate(): ExcelJS.Workbook {
   const capexHeaderRow = ws.getRow(r++);
   capexHeaderRow.getCell(2).value = 'CAPITAL EXPENDITURE';
   capexHeaderRow.getCell(2).font = { bold: true };
-  for (let c = 1; c <= 7; c++) {
+  for (let c = 1; c <= 8; c++) {
     ws.getRow(r - 1).getCell(c).fill = SECTION_FILL;
   }
 
@@ -573,6 +595,7 @@ export function generateWhmTemplate(): ExcelJS.Workbook {
     row.getCell(3).value = 'Annual';
     row.getCell(3).alignment = { horizontal: 'center' };
     row.getCell(6).numFmt = '#,##0';
+    row.getCell(7).numFmt = '#,##0';
   }
 
   return wb;

@@ -23,6 +23,7 @@ import { BudgetService } from './budget.service';
 import {
   BudgetActionDto,
   BudgetGapsQueryDto,
+  BudgetSheetTemplateQueryDto,
   CreateBudgetDto,
   SearchBudgetDto,
   UpdateBudgetDto,
@@ -66,15 +67,19 @@ export class BudgetController {
   }
 
   @Get('sheet-template')
-  async downloadTemplate(@Res() res: any) {
-    const wb = generateWhmTemplate();
+  async downloadTemplate(
+    @Query() query: BudgetSheetTemplateQueryDto,
+    @Res() res: any,
+  ) {
+    const fiscalYear = query.fiscalYear ?? new Date().getFullYear();
+    const wb = generateWhmTemplate(fiscalYear);
     res.setHeader(
       'Content-Type',
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     );
     res.setHeader(
       'Content-Disposition',
-      'attachment; filename="WHM-Budget-Template.xlsx"',
+      `attachment; filename="WHM-Budget-Template-${fiscalYear}.xlsx"`,
     );
     await wb.xlsx.write(res);
     res.end();

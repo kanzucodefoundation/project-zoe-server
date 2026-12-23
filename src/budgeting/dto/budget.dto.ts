@@ -169,6 +169,18 @@ export class SearchBudgetDto {
   status?: string;
 }
 
+export class BudgetSheetTemplateQueryDto {
+  @ApiPropertyOptional({
+    description: 'Fiscal year being budgeted for. Defaults to current year.',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(2000)
+  @Max(2100)
+  fiscalYear?: number;
+}
+
 export class BudgetGapsQueryDto {
   @ApiProperty()
   @IsInt()
