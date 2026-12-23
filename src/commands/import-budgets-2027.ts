@@ -217,6 +217,7 @@ async function run() {
           li.quantity = item.quantity;
           li.unitCost = item.unitCost;
           li.budgetedAmount = item.budgetedAmount;
+          li.previousYearExpenditure = item.previousYearExpenditure;
           li.assumptions = item.assumptions;
           li.sortOrder = idx;
           return li;

@@ -4,7 +4,7 @@ import { Connection } from 'typeorm';
 import { BudgetService } from './budget.service';
 import { Budget } from './entities/budget.entity';
 import { BudgetLineItem } from './entities/budget-line-item.entity';
-import { BudgetStatus } from './enums/budget.enum';
+import { BudgetLineItemUnitType, BudgetStatus } from './enums/budget.enum';
 import { TenantContext } from '../shared/tenant/tenant-context';
 import { AuditLogService } from '../audit/audit.service';
 import { MakerCheckerService } from '../maker-checker/maker-checker.service';
@@ -37,6 +37,7 @@ function makeBudget(
 describe('BudgetService', () => {
   let service: BudgetService;
   let mockBudgetRepo: any;
+  let mockLineItemRepo: any;
 
   beforeEach(async () => {
     mockBudgetRepo = {
@@ -48,11 +49,16 @@ describe('BudgetService', () => {
       createQueryBuilder: jest.fn(),
     };
 
+    mockLineItemRepo = {
+      find: jest.fn().mockResolvedValue([]),
+      save: jest.fn(),
+      delete: jest.fn(),
+    };
+
     const mockConnection: Partial<Connection> = {
       getRepository: jest.fn((entity: any) => {
         if (entity === Budget) return mockBudgetRepo;
-        if (entity === BudgetLineItem)
-          return { find: jest.fn().mockResolvedValue([]), save: jest.fn() };
+        if (entity === BudgetLineItem) return mockLineItemRepo;
         if (entity === Group)
           return {
             find: jest.fn().mockResolvedValue([]),
@@ -94,6 +100,48 @@ describe('BudgetService', () => {
     }).compile();
 
     service = module.get<BudgetService>(BudgetService);
+  });
+
+  describe('previousYearExpenditure', () => {
+    const line = {
+      accountCode: 'E110',
+      description: 'Rent',
+      unitType: BudgetLineItemUnitType.ANNUAL,
+      budgetedAmount: 1200,
+    };
+
+    it('is saved with line items, as null when omitted', async () => {
+      mockBudgetRepo.findOne.mockResolvedValue(makeBudget(BudgetStatus.DRAFT));
+
+      await service.update(
+        BUDGET_ID,
+        { lineItems: [{ ...line, previousYearExpenditure: 1100 }, line] },
+        mockUser,
+      );
+
+      expect(mockLineItemRepo.save).toHaveBeenCalledWith([
+        expect.objectContaining({ previousYearExpenditure: 1100 }),
+        expect.objectContaining({ previousYearExpenditure: null }),
+      ]);
+    });
+
+    it('is returned as a number or null, without affecting totals', async () => {
+      mockBudgetRepo.findOne.mockResolvedValue(
+        makeBudget(BudgetStatus.DRAFT, {
+          lineItems: [
+            { ...line, previousYearExpenditure: '1100.00' },
+            { ...line, previousYearExpenditure: null },
+          ] as any,
+        }),
+      );
+
+      const { expenditure } = await service.findOneDisplay(BUDGET_ID);
+
+      expect(
+        expenditure.operational.lineItems.map((i) => i.previousYearExpenditure),
+      ).toEqual([1100, null]);
+      expect(expenditure.total).toBe(2400);
+    });
   });
 
   // ─── approve() ───────────────────────────────────────────────────────────

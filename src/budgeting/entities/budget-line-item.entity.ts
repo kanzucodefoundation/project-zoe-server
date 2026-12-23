@@ -38,6 +38,10 @@ export class BudgetLineItem {
   @Column({ type: 'numeric', precision: 15, scale: 2 })
   budgetedAmount: number;
 
+  /** Previous fiscal year's spend. Reference only; null means not provided. */
+  @Column({ type: 'numeric', precision: 15, scale: 2, nullable: true })
+  previousYearExpenditure: number;
+
   @Column({ length: 1000, nullable: true })
   assumptions: string;
 

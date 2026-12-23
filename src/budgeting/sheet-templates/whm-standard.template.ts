@@ -9,7 +9,7 @@
  *   col E — unit cost
  *   col F — total / budgeted amount (or computed from D×E)
  *   col G — previous year's expenditure, e.g. "2026 EXPENDITURE" on a 2027 budget
- *           (reference only, not imported)
+ *           (reference only; rows with just this figure import with a budget of 0)
  *   col H — assumptions / notes
  *
  * Older sheets have no previous-year column and keep assumptions in col G; the
@@ -45,6 +45,7 @@ export interface ParsedLineItem {
   quantity: number | null;
   unitCost: number | null;
   budgetedAmount: number;
+  previousYearExpenditure: number | null;
   assumptions: string | null;
 }
 
@@ -145,6 +146,14 @@ function extractNumber(cell: ExcelJS.Cell): number {
   return 0;
 }
 
+/** Like extractNumber, but blank or non-numeric cells are null rather than 0. */
+function extractOptionalNumber(cell: ExcelJS.Cell): number | null {
+  const n = extractNumber(cell);
+  if (n !== 0) return n;
+  const s = extractString(cell);
+  return s === '-' || (s !== null && Number(s) === 0) ? 0 : null;
+}
+
 function extractString(cell: ExcelJS.Cell): string | null {
   const v = cell.value;
   if (v === null || v === undefined) return null;
@@ -187,13 +196,13 @@ function normalizeUnitType(
 
 const PREVIOUS_YEAR_HEADER = /^\d{4}\s+expenditure$/i;
 
-/** Column holding assumptions: H when col G is "<year> EXPENDITURE", else G. */
-function findAssumptionsColumn(ws: ExcelJS.Worksheet): number {
+/** Whether col G is "<year> EXPENDITURE" (assumptions in H) or, on older sheets, assumptions. */
+function hasPreviousYearColumn(ws: ExcelJS.Worksheet): boolean {
   for (let r = 1; r <= ws.rowCount; r++) {
     const header = extractString(ws.getRow(r).getCell(7));
-    if (header && PREVIOUS_YEAR_HEADER.test(header)) return 8;
+    if (header && PREVIOUS_YEAR_HEADER.test(header)) return true;
   }
-  return 7;
+  return false;
 }
 
 export function parseWhmSheet(ws: ExcelJS.Worksheet): ParseSheetResult {
@@ -204,7 +213,9 @@ export function parseWhmSheet(ws: ExcelJS.Worksheet): ParseSheetResult {
   let inIncome = false;
   let inExpenditure = false;
 
-  const assumptionsColumn = findAssumptionsColumn(ws);
+  const hasPreviousYear = hasPreviousYearColumn(ws);
+  const assumptionsColumn = hasPreviousYear ? 8 : 7;
+  const negativePreviousYearDescriptions: string[] = [];
   const skippedIncomeDescriptions: string[] = [];
   const skippedCapexDescriptions: string[] = [];
 
@@ -255,6 +266,14 @@ export function parseWhmSheet(ws: ExcelJS.Worksheet): ParseSheetResult {
     if (!col2) continue;
     if (shouldSkipDescription(col2)) continue;
 
+    let previousYearExpenditure = hasPreviousYear
+      ? extractOptionalNumber(row.getCell(7))
+      : null;
+    if (previousYearExpenditure < 0) {
+      negativePreviousYearDescriptions.push(col2);
+      previousYearExpenditure = null;
+    }
+
     if (inCapitalExpenditure) {
       const aCode = CAPITAL_CODE_MAP[col2.toLowerCase().trim()];
       if (!aCode) {
@@ -262,7 +281,7 @@ export function parseWhmSheet(ws: ExcelJS.Worksheet): ParseSheetResult {
         continue;
       }
       const amount = col6 !== 0 ? col6 : col4 * col5;
-      if (amount === 0) continue;
+      if (amount === 0 && !previousYearExpenditure) continue;
       items.push({
         accountCode: aCode,
         description: col2,
@@ -272,6 +291,7 @@ export function parseWhmSheet(ws: ExcelJS.Worksheet): ParseSheetResult {
         quantity: col4 > 0 ? col4 : null,
         unitCost: col5 > 0 ? col5 : null,
         budgetedAmount: amount,
+        previousYearExpenditure,
         assumptions,
       });
     } else if (inIncome) {
@@ -281,7 +301,7 @@ export function parseWhmSheet(ws: ExcelJS.Worksheet): ParseSheetResult {
         continue;
       }
       const amount = col6 !== 0 ? col6 : col4 * col5;
-      if (amount === 0) continue;
+      if (amount === 0 && !previousYearExpenditure) continue;
       items.push({
         accountCode: yCode,
         description: col2,
@@ -289,13 +309,14 @@ export function parseWhmSheet(ws: ExcelJS.Worksheet): ParseSheetResult {
         quantity: null,
         unitCost: null,
         budgetedAmount: amount,
+        previousYearExpenditure,
         assumptions,
       });
     } else {
       // Skip section summary rows: non-zero total but no qty and no unit cost
       if (col4 === 0 && col5 === 0 && col6 > 0) continue;
       const computedAmount = col6 !== 0 ? col6 : col4 * col5;
-      if (computedAmount === 0) continue;
+      if (computedAmount === 0 && !previousYearExpenditure) continue;
       items.push({
         accountCode: currentCode ?? 'E100',
         description: col2,
@@ -305,6 +326,7 @@ export function parseWhmSheet(ws: ExcelJS.Worksheet): ParseSheetResult {
         quantity: col4 > 0 ? col4 : null,
         unitCost: col5 > 0 ? col5 : null,
         budgetedAmount: computedAmount,
+        previousYearExpenditure,
         assumptions,
       });
     }
@@ -324,6 +346,15 @@ export function parseWhmSheet(ws: ExcelJS.Worksheet): ParseSheetResult {
       `${
         skippedCapexDescriptions.length
       } capital expenditure row(s) skipped — descriptions not recognised: ${skippedCapexDescriptions
+        .map((d) => `"${d}"`)
+        .join(', ')}`,
+    );
+  }
+  if (negativePreviousYearDescriptions.length > 0) {
+    warnings.push(
+      `${
+        negativePreviousYearDescriptions.length
+      } negative previous-year figure(s) ignored: ${negativePreviousYearDescriptions
         .map((d) => `"${d}"`)
         .join(', ')}`,
     );
