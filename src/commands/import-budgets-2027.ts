@@ -25,12 +25,10 @@ import { Connection, In } from 'typeorm';
 import { AppModule } from '../app.module';
 import { Budget } from '../budgeting/entities/budget.entity';
 import { BudgetLineItem } from '../budgeting/entities/budget-line-item.entity';
-import {
-  BudgetStatus,
-  BudgetLineItemUnitType,
-} from '../budgeting/enums/budget.enum';
+import { BudgetStatus } from '../budgeting/enums/budget.enum';
 import { Tenant } from '../tenants/entities/tenant.entity';
 import Group from '../groups/entities/group.entity';
+import { parseWhmSheet } from '../budgeting/sheet-templates/whm-standard.template';
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -90,292 +88,6 @@ const LOCATION_SHEET_MAP: Record<number, string> = {
   164: 'WH MASANAFU ',
   537: 'WH Kitetika ',
 };
-
-// ---------------------------------------------------------------------------
-// Excel parsing helpers
-// ---------------------------------------------------------------------------
-
-interface ParsedLineItem {
-  accountCode: string;
-  description: string;
-  unitType: BudgetLineItemUnitType;
-  quantity: number | null;
-  unitCost: number | null;
-  budgetedAmount: number;
-  assumptions: string | null;
-}
-
-function extractNumber(cell: ExcelJS.Cell): number {
-  const v = cell.value;
-  if (v === null || v === undefined) return 0;
-  if (typeof v === 'number') return v;
-  if (typeof v === 'string') {
-    const s = v.trim();
-    if (s === '-' || s === '') return 0;
-    return parseFloat(s.replace(/,/g, '')) || 0;
-  }
-  if (typeof v === 'object') {
-    // Formula cell — use result if available
-    const fv = v as ExcelJS.CellFormulaValue;
-    if (fv.result !== undefined && fv.result !== null) {
-      if (typeof fv.result === 'number') return fv.result;
-      if (typeof fv.result === 'string') {
-        const s = (fv.result as string).trim();
-        if (s === '-' || s === '') return 0;
-        return parseFloat(s.replace(/,/g, '')) || 0;
-      }
-    }
-    return 0;
-  }
-  return 0;
-}
-
-function extractString(cell: ExcelJS.Cell): string | null {
-  const v = cell.value;
-  if (v === null || v === undefined) return null;
-  if (typeof v === 'string') return v.trim() || null;
-  if (typeof v === 'number') return String(v);
-  if (typeof v === 'object') {
-    const fv = v as ExcelJS.CellFormulaValue;
-    if (fv.result !== undefined && fv.result !== null) {
-      return String(fv.result).trim() || null;
-    }
-  }
-  return null;
-}
-
-function normalizeUnitType(
-  raw: string | number | null,
-): BudgetLineItemUnitType {
-  if (raw === null || raw === undefined) return BudgetLineItemUnitType.ANNUAL;
-  const s = String(raw).toLowerCase().trim();
-  if (s.includes('week')) return BudgetLineItemUnitType.WEEKLY;
-  if (s.includes('month')) return BudgetLineItemUnitType.MONTHLY;
-  if (s.includes('quarter')) return BudgetLineItemUnitType.QUARTERLY;
-  if (s.includes('annual') || s.includes('yearly'))
-    return BudgetLineItemUnitType.ANNUAL;
-  if (s.includes('one') || s.includes('off') || s.includes('once'))
-    return BudgetLineItemUnitType.ANNUAL; // ONE_OFF requires expectedMonth which can't be derived from Excel
-  return BudgetLineItemUnitType.ANNUAL;
-}
-
-/**
- * Maps capital expenditure item descriptions to their A-codes. The budget
- * template treats capex as planned spend (budgeting perspective) but uses
- * asset account codes so purchases can be categorised correctly as assets.
- * "Equipment" is intentionally broad — the template uses a single generic
- * line, so A204 (Music Gear & Equipment) is the closest match for a church.
- */
-const CAPITAL_CODE_MAP: Record<string, string> = {
-  land: 'A201',
-  buildings: 'A202',
-  equipment: 'A204',
-  'computers & data handling': 'A207',
-  'computers and data handling': 'A207',
-  'computers & data handling equip': 'A207',
-  'computers & data handling equipment': 'A207',
-  'furniture & fittings': 'A203',
-  'furniture and fittings': 'A203',
-  'motor vehicles': 'A213',
-  investments: 'A300',
-};
-
-/**
- * Maps the fixed income item descriptions used in WHM budget sheets to their
- * Y-codes in the chart of accounts. Income rows carry no code in col1, so
- * matching by normalised description is the only option.
- */
-const INCOME_CODE_MAP: Record<string, string> = {
-  tithes: 'Y100',
-  offertory: 'Y200',
-  'arise and build': 'Y400',
-  'buy the land': 'Y800',
-  donations: 'Y600',
-  'other income': 'Y700',
-  'investment income': 'Y900',
-  'products & services': 'Y500',
-  'products and services': 'Y500',
-};
-
-const SKIP_DESCRIPTIONS = new Set([
-  'sub-total',
-  'total assets',
-  'total income',
-  'total garage',
-  'total oikos',
-  'total baptism',
-  'total  baptism',
-  'total family & care',
-  'total next generation',
-  'total administration',
-  'total staff costs',
-  "total pastor's office",
-  'total media & comms',
-  'total events',
-  'total gifts to other ministries',
-  'total expenditure',
-  'grand total',
-  'capital expenditure',
-  'income',
-  'expenditure',
-  'garage',
-  'oikos',
-  'next steps & alpha',
-  'family & care',
-  'next generation',
-  'administration',
-  'staff costs',
-  "pastor's office",
-  'media & comms',
-  'events',
-  'gifts to other ministries',
-]);
-
-function shouldSkipDescription(desc: string): boolean {
-  const lower = desc.toLowerCase().trim();
-  if (SKIP_DESCRIPTIONS.has(lower)) return true;
-  if (lower.startsWith('total ')) return true;
-  if (lower.startsWith('sub-total')) return true;
-  return false;
-}
-
-function parseBudgetSheet(ws: ExcelJS.Worksheet): ParsedLineItem[] {
-  const items: ParsedLineItem[] = [];
-  let currentCode: string | null = null;
-  let inCapitalExpenditure = false;
-  let inIncome = false;
-  let inExpenditure = false;
-  let sortOrder = 0;
-
-  for (let r = 1; r <= ws.rowCount; r++) {
-    const row = ws.getRow(r);
-    const col1 = row.getCell(1).value;
-    const col2 = extractString(row.getCell(2));
-    const col3 = row.getCell(3).value; // unit type (string or number)
-    const col4 = extractNumber(row.getCell(4)); // quantity
-    const col5 = extractNumber(row.getCell(5)); // unit cost
-    const col6 = extractNumber(row.getCell(6)); // total cost
-    const col7 = extractString(row.getCell(7)); // assumptions
-
-    // Detect CAPITAL EXPENDITURE section header (col1 varies across sheets)
-    if (col2 && col2.toLowerCase().trim() === 'capital expenditure') {
-      inCapitalExpenditure = true;
-      inIncome = false;
-      inExpenditure = false;
-      continue;
-    }
-
-    // Detect INCOME section header: blank col1, col2 = "INCOME"
-    if (!col1 && col2 && col2.toLowerCase().trim() === 'income') {
-      inCapitalExpenditure = false;
-      inIncome = true;
-      inExpenditure = false;
-      continue;
-    }
-
-    // Detect EXPENDITURE section header: blank col1, col2 = "EXPENDITURE"
-    if (!col1 && col2 && col2.toLowerCase().trim() === 'expenditure') {
-      inCapitalExpenditure = false;
-      inIncome = false;
-      inExpenditure = true;
-      continue;
-    }
-
-    // Detect E-code section header: col1 is a string like "E100", "E200"
-    if (typeof col1 === 'string' && /^E\d+$/.test(col1.trim())) {
-      currentCode = col1.trim();
-      inCapitalExpenditure = false;
-      inIncome = false;
-      inExpenditure = true;
-      continue;
-    }
-
-    // Detect E-code sub-section header: col1 is a number >= 100 (like 110, 120)
-    if (typeof col1 === 'number' && col1 >= 100 && col1 < 10000) {
-      currentCode = `E${col1}`;
-      inCapitalExpenditure = false;
-      inIncome = false;
-      inExpenditure = true;
-      continue;
-    }
-
-    // Skip until we enter a known section
-    if (!inCapitalExpenditure && !inIncome && !inExpenditure) continue;
-
-    // Skip rows with no description
-    if (!col2) continue;
-
-    // Skip section/total/subtotal labels
-    if (shouldSkipDescription(col2)) continue;
-
-    if (inCapitalExpenditure) {
-      // Capital expenditure rows carry no A-code in col1; map by description.
-      // These are budgeted as spend but use asset codes so actual purchases
-      // can be categorised correctly on the chart of accounts.
-      const aCode = CAPITAL_CODE_MAP[col2.toLowerCase().trim()];
-      if (!aCode) continue; // unknown description — CAPITAL_CODE_MAP filters summary labels
-
-      const amount = col6 !== 0 ? col6 : col4 * col5;
-      if (amount === 0) continue;
-
-      items.push({
-        accountCode: aCode,
-        description: col2,
-        unitType: normalizeUnitType(
-          typeof col3 === 'number' || typeof col3 === 'string' ? col3 : null,
-        ),
-        quantity: col4 > 0 ? col4 : null,
-        unitCost: col5 > 0 ? col5 : null,
-        budgetedAmount: amount,
-        assumptions: col7,
-      });
-      sortOrder++;
-    } else if (inIncome) {
-      // Income rows carry no account code in col1; map by description.
-      const yCode = INCOME_CODE_MAP[col2.toLowerCase().trim()];
-      if (!yCode) continue; // unknown description (e.g. "Total Income")
-
-      // Some sheets put amount only in col6; Sonde-style sheets use col4*col5.
-      const amount = col6 !== 0 ? col6 : col4 * col5;
-      if (amount === 0) continue;
-
-      items.push({
-        accountCode: yCode,
-        description: col2,
-        unitType: BudgetLineItemUnitType.ANNUAL,
-        quantity: null,
-        unitCost: null,
-        budgetedAmount: amount,
-        assumptions: col7,
-      });
-      sortOrder++;
-    } else {
-      // Skip section summary rows: non-zero total but no qty and no unit_cost.
-      // This catches Sub-totals, "Total Garage", section-name summaries, and
-      // "UNALLOCATED INCOME / (DEFICIT)" rows that share that shape.
-      if (col4 === 0 && col5 === 0 && col6 > 0) continue;
-
-      // Skip items with zero budgeted amount (line not filled in)
-      const computedAmount = col6 !== 0 ? col6 : col4 * col5;
-      if (computedAmount === 0) continue;
-
-      items.push({
-        accountCode: currentCode ?? 'E100',
-        description: col2,
-        unitType: normalizeUnitType(
-          typeof col3 === 'number' || typeof col3 === 'string' ? col3 : null,
-        ),
-        quantity: col4 > 0 ? col4 : null,
-        unitCost: col5 > 0 ? col5 : null,
-        budgetedAmount: computedAmount,
-        assumptions: col7,
-      });
-      sortOrder++;
-    }
-  }
-
-  return items;
-}
 
 // ---------------------------------------------------------------------------
 // Main
@@ -456,7 +168,7 @@ async function run() {
     }
 
     const ws = wb.getWorksheet(sheet);
-    const items = parseBudgetSheet(ws);
+    const { lineItems: items } = parseWhmSheet(ws);
 
     if (items.length === 0) {
       console.log(
@@ -505,6 +217,7 @@ async function run() {
           li.quantity = item.quantity;
           li.unitCost = item.unitCost;
           li.budgetedAmount = item.budgetedAmount;
+          li.previousYearExpenditure = item.previousYearExpenditure;
           li.assumptions = item.assumptions;
           li.sortOrder = idx;
           return li;

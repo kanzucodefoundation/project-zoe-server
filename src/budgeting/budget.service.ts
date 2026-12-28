@@ -264,6 +264,10 @@ export class BudgetService {
         quantity: li.quantity,
         unitCost: li.unitCost,
         budgetedAmount: Number(li.budgetedAmount),
+        previousYearExpenditure:
+          li.previousYearExpenditure != null
+            ? Number(li.previousYearExpenditure)
+            : null,
         assumptions: li.assumptions,
         expectedMonth: li.expectedMonth,
         sortOrder: li.sortOrder,
@@ -560,6 +564,7 @@ export class BudgetService {
       quantity?: number;
       unitCost?: number;
       budgetedAmount: number;
+      previousYearExpenditure?: number;
       assumptions?: string;
       expectedMonth?: number;
       sortOrder?: number;
@@ -576,6 +581,7 @@ export class BudgetService {
       li.quantity = item.quantity ?? null;
       li.unitCost = item.unitCost ?? null;
       li.budgetedAmount = item.budgetedAmount;
+      li.previousYearExpenditure = item.previousYearExpenditure ?? null;
       li.assumptions = item.assumptions ?? null;
       li.expectedMonth = item.expectedMonth ?? null;
       li.sortOrder = item.sortOrder ?? idx;
