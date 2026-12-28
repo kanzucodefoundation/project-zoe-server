@@ -304,17 +304,30 @@ export class DashboardService {
   }
 
   /**
-   * Weekly PGA totals (last 12 reporting periods) across the given groups,
-   * oldest first - for the dashboard trend chart.
+   * PGA totals for the last 12 service dates across the given groups, oldest
+   * first - for the dashboard trend chart. Uses the date entered on the report,
+   * because a report submitted late has the reportingPeriod of the week it was
+   * submitted in. Forms without a date field fall back to reportingPeriod.
    */
   private async getPgaTrend(
     reportIds: number[],
     groupIds: number[],
-    weeks = 12,
+    limit = 12,
   ): Promise<PgaTrendPoint[]> {
     if (groupIds.length === 0) {
       return [];
     }
+
+    const serviceDate = `COALESCE(
+      (SELECT LEFT(date_data."fieldValue", 10)
+       FROM "report_submission_data" date_data
+       JOIN "report_field" date_field ON date_field."id" = date_data."reportFieldId"
+       WHERE date_data."reportSubmissionId" = rs.id
+         AND date_field."name" = 'date'
+         AND date_data."fieldValue" ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'
+       LIMIT 1),
+      to_char(rs.reportingPeriod, 'YYYY-MM-DD')
+    )`;
 
     const rows = await this.reportSubmissionRepository
       .createQueryBuilder('rs')
@@ -322,18 +335,18 @@ export class DashboardService {
       .innerJoin('rs.group', 'g')
       .innerJoin('rs.submissionData', 'rsd')
       .innerJoin('rsd.reportField', 'rf')
-      .select("to_char(rs.reportingPeriod, 'YYYY-MM-DD')", 'period')
+      .select(serviceDate, 'service_date')
       .addSelect('SUM(rsd."fieldValue"::numeric)', 'total')
       .where('r.id IN (:...reportIds)', { reportIds })
       .andWhere('rf.name = :fieldName', { fieldName: 'pga' })
       .andWhere('g.id IN (:...groupIds)', { groupIds })
-      .groupBy("to_char(rs.reportingPeriod, 'YYYY-MM-DD')")
-      .orderBy("to_char(rs.reportingPeriod, 'YYYY-MM-DD')", 'DESC')
-      .limit(weeks)
+      .groupBy('service_date')
+      .orderBy('service_date', 'DESC')
+      .limit(limit)
       .getRawMany();
 
     return rows
-      .map((row) => ({ period: row.period, total: Number(row.total) }))
+      .map((row) => ({ period: row.service_date, total: Number(row.total) }))
       .reverse();
   }
 
