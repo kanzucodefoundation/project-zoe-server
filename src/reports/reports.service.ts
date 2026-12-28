@@ -5,7 +5,7 @@ import {
   HttpStatus,
   BadRequestException,
 } from '@nestjs/common';
-import { Connection, Repository, In, Not } from 'typeorm';
+import { EntityManager, Connection, Repository, In, Not } from 'typeorm';
 import { UserDto } from 'src/auth/dto/user.dto';
 import { Report } from './entities/report.entity';
 import { ReportSubmission } from './entities/report.submission.entity';
@@ -30,7 +30,7 @@ import { UsersService } from 'src/users/users.service';
 import { GroupsService } from 'src/groups/services/groups.service';
 import { GroupPermissionsService } from 'src/groups/services/group-permissions.service';
 import { GroupTreeService } from 'src/groups/services/group-tree.service';
-import { ReportField } from './entities/report.field.entity';
+import { FieldType, ReportField } from './entities/report.field.entity';
 import { ReportSubmissionData } from './entities/report.submission.data.entity';
 import { GroupCategoryNames } from 'src/groups/enums/groups';
 import { GroupCategoryPurpose } from 'src/groups/enums/groups';
@@ -91,6 +91,39 @@ export class ReportsService {
   private static readonly REPORT_DUE_DAY_OF_WEEK: Record<string, number> = {
     [ReportsService.MCA_REPORT_NAME.toLowerCase()]: 3, // Wednesday
   };
+
+  // Report field name -> category of the location's ancestor that fills it
+  private static readonly ANCESTOR_FIELD_CATEGORIES: Record<string, string> = {
+    fob: 'Forward Operating Base',
+    region: 'Region',
+  };
+
+  private static readonly EDITABLE_REPORT_KEYS = [
+    'name',
+    'description',
+    'functionName',
+    'viewType',
+    'sqlQuery',
+    'displayColumns',
+    'footer',
+    'labels',
+    'dataPoints',
+    'submissionFrequency',
+    'targetGroupCategory',
+    'active',
+    'groupFieldName',
+    'status',
+  ];
+
+  private static readonly EDITABLE_FIELD_KEYS = [
+    'name',
+    'type',
+    'label',
+    'required',
+    'hidden',
+    'options',
+    'sumOf',
+  ];
 
   constructor(
     @Inject('CONNECTION') connection: Connection,
@@ -197,6 +230,8 @@ export class ReportsService {
     const tenantId = this.tenantContext.requireTenant();
     report.tenant = { id: tenantId } as Tenant;
 
+    this.validateTotals(reportDto.fields as ReportField[]);
+
     // Create ReportField entities for each field in reportDto.fields
     const fields = reportDto.fields.map((fieldDto) => {
       const field = new ReportField();
@@ -205,10 +240,14 @@ export class ReportsService {
       field.label = fieldDto.label;
       field.required = fieldDto.required;
       field.options = fieldDto.options;
+      field.sumOf = fieldDto.sumOf;
       return field;
     });
     report.fields = fields;
     Object.assign(report, reportDto);
+    if (report.status) {
+      report.status = this.normalizeStatus(report.status);
+    }
     await this.reportRepository.save(report);
     return reportDto;
   }
@@ -444,6 +483,12 @@ export class ReportsService {
       }
     }
 
+    // Looked up from the group tree, so they always match the chosen location
+    const locationAncestors =
+      report.functionName === 'whmSundayService' && targetGroup
+        ? await this.getLocationAncestorValues(targetGroup, fieldNameToFieldMap)
+        : {};
+
     // Create the report submission, its field data, and any computed fields
     // (e.g. PGA) in a single transaction, so a failure partway through never
     // leaves a parent submission occupying the period with no data behind it.
@@ -460,7 +505,14 @@ export class ReportsService {
         }
         const saved = await manager.save(ReportSubmission, reportSubmission);
 
-        const submissionDataEntities = Object.entries(data).map(
+        // Computed totals override anything the client sent for those fields
+        const submissionValues = {
+          ...data,
+          ...this.computeTotals(data, fields),
+          ...locationAncestors,
+        };
+
+        const submissionDataEntities = Object.entries(submissionValues).map(
           ([fieldName, fieldValue]) => {
             const submissionData = new ReportSubmissionData();
             submissionData.reportSubmission = saved;
@@ -470,31 +522,6 @@ export class ReportsService {
           },
         );
         await manager.save(ReportSubmissionData, submissionDataEntities);
-
-        // WHM Sunday Service Report: compute and persist PGA = 1Sv + 2Sv + YXP + kids
-        if (report.functionName === 'whmSundayService') {
-          const slot = (name: string) => {
-            const v = data[name];
-            return typeof v === 'number' ? v : parseFloat(String(v ?? 0)) || 0;
-          };
-          const pga =
-            slot('1Sv') +
-            slot('2Sv') +
-            slot('YXP') +
-            slot('kids') +
-            slot('local') +
-            slot('hc1') +
-            slot('hc2') +
-            slot('hc3');
-          const pgaField = fieldNameToFieldMap.get('pga');
-          if (pgaField) {
-            const pgaRow = new ReportSubmissionData();
-            pgaRow.reportSubmission = saved;
-            pgaRow.reportField = pgaField;
-            pgaRow.fieldValue = String(pga);
-            await manager.save(ReportSubmissionData, pgaRow);
-          }
-        }
 
         return saved;
       });
@@ -643,7 +670,108 @@ export class ReportsService {
     return response;
   }
 
-  async getAllReports(user?: UserDto): Promise<{ reports: any[] }> {
+  /**
+   * Names of the FOB and Region above a location, keyed by report field name.
+   * Only fields the report has are returned, and a level missing from the
+   * location's hierarchy is left out.
+   */
+  private async getLocationAncestorValues(
+    location: Group,
+    fieldsByName: Map<string, ReportField>,
+  ): Promise<Record<string, string>> {
+    const values: Record<string, string> = {};
+    const wanted = new Map(
+      Object.entries(ReportsService.ANCESTOR_FIELD_CATEGORIES)
+        .filter(([fieldName]) => fieldsByName.has(fieldName))
+        .map(([fieldName, category]) => [category, fieldName]),
+    );
+
+    const visited = new Set<number>();
+    let parentId = location.parentId;
+    while (wanted.size > 0 && parentId && !visited.has(parentId)) {
+      visited.add(parentId);
+      const ancestor = await this.treeRepository.findOne({
+        where: { id: parentId },
+        relations: ['category'],
+      });
+      const fieldName = wanted.get(ancestor?.category?.name);
+      if (fieldName) {
+        values[fieldName] = ancestor.name;
+        wanted.delete(ancestor.category.name);
+      }
+      parentId = ancestor?.parentId;
+    }
+    return values;
+  }
+
+  /**
+   * Values of the fields that are configured (sumOf) as the total of other
+   * fields. Blank source values count as 0.
+   */
+  private computeTotals(
+    data: Record<string, any>,
+    fields: ReportField[],
+  ): Record<string, string> {
+    const totals: Record<string, string> = {};
+    for (const field of fields) {
+      if (!field.sumOf?.length) continue;
+      totals[field.name] = String(
+        field.sumOf.reduce(
+          (total, name) => total + (parseFloat(String(data[name] ?? 0)) || 0),
+          0,
+        ),
+      );
+    }
+    return totals;
+  }
+
+  /**
+   * Check every sumOf against the report's complete set of fields, so a total
+   * can't silently miss a field that was renamed, removed or mistyped.
+   */
+  private validateTotals(
+    fields: Pick<ReportField, 'name' | 'type' | 'sumOf'>[],
+  ): void {
+    const fieldsByName = new Map(fields.map((field) => [field.name, field]));
+
+    for (const { name, type, sumOf } of fields) {
+      if (sumOf === undefined || sumOf === null) continue;
+      const fail = (reason: string) => {
+        throw new BadRequestException(`Invalid sumOf on "${name}": ${reason}`);
+      };
+
+      if (
+        !Array.isArray(sumOf) ||
+        sumOf.some((source) => typeof source !== 'string')
+      ) {
+        fail('it must be a list of field names');
+      }
+      if (sumOf.length === 0) continue;
+      if (type !== FieldType.NUMBER) {
+        fail('only number fields can be totals');
+      }
+      if (new Set(sumOf).size !== sumOf.length) {
+        fail('it lists the same field more than once');
+      }
+      for (const sourceName of sumOf) {
+        const source = fieldsByName.get(sourceName);
+        if (!source) {
+          fail(`the report has no field named "${sourceName}"`);
+        }
+        if (source.type !== FieldType.NUMBER) {
+          fail(`"${sourceName}" is not a number field`);
+        }
+        if (source.sumOf?.length) {
+          fail(`"${sourceName}" is itself a total`);
+        }
+      }
+    }
+  }
+
+  async getAllReports(
+    user?: UserDto,
+    includeInactive = false,
+  ): Promise<{ reports: any[] }> {
     const tracking = this.logger.startTracking('getAllReports', {
       userId: user?.id,
       contactId: user?.contactId,
@@ -663,7 +791,7 @@ export class ReportsService {
       });
 
       const reports = await this.reportRepository.find({
-        where: { status: ReportStatus.ACTIVE },
+        where: includeInactive ? {} : { status: ReportStatus.ACTIVE },
         relations: ['fields', 'targetGroupCategory'],
       });
 
@@ -829,14 +957,18 @@ export class ReportsService {
       : currentPeriodStart;
   }
 
-  async getReport(reportId: number): Promise<Report> {
+  async getReport(reportId: number, includeInactive = false): Promise<Report> {
     const report = await this.reportRepository.findOne({
-      where: { id: reportId, status: ReportStatus.ACTIVE },
+      where: includeInactive
+        ? { id: reportId }
+        : { id: reportId, status: ReportStatus.ACTIVE },
       relations: ['fields', 'targetGroupCategory'],
     });
     if (!report) {
       throw new NotFoundException(`Report with ID ${reportId} not found`);
     }
+    // Rows come back in arbitrary order once fields have been edited
+    report.fields?.sort((a, b) => a.id - b.id);
     return report;
   }
 
@@ -1262,67 +1394,130 @@ export class ReportsService {
     );
   }
 
-  async updateReport(id: number, updateDto: ReportDto): Promise<Report> {
-    // Destructure updateDto to separate fields from other properties
-    const { fields, ...reportUpdateData } = updateDto;
-
-    // First, update the report itself without the fields
-    await this.reportRepository.update(id, reportUpdateData);
-
-    if (fields) {
-      await this.updateReportFields(id, fields);
+  /**
+   * Accepts any casing of a report status ('ACTIVE', 'active') and returns the
+   * stored enum value, rejecting anything else with a readable error.
+   */
+  private normalizeStatus(status: unknown): ReportStatus {
+    const normalized = String(status).toLowerCase() as ReportStatus;
+    if (!Object.values(ReportStatus).includes(normalized)) {
+      throw new BadRequestException(`Invalid report status "${status}"`);
     }
-
-    // After updating, return the updated report entity
-    // Note: You may need to reload the report from the database to reflect the updates
-    const updatedReport = await this.reportRepository.findOne({
-      where: { id },
-      relations: ['fields'],
-    });
-
-    if (!updatedReport) {
-      throw new NotFoundException(`Report with ID ${id} not found`);
-    }
-
-    return updatedReport;
+    return normalized;
   }
 
-  async updateReportFields(
-    reportId: number,
-    fieldsData: Record<string, any>,
-  ): Promise<void> {
-    // Fetch existing fields for the report
-    const existingFields = await this.reportFieldRepository.find({
-      where: { report: { id: reportId } },
-    });
+  async updateReport(id: number, updateDto: ReportDto): Promise<Report> {
+    const tenantId = this.tenantContext.requireTenant();
+    const dto = updateDto as Record<string, any>;
 
-    // Convert existing fields into a map for easy lookup
-    const existingFieldsMap = new Map(
-      existingFields.map((field) => [field.name, field]),
-    );
-
-    // Iterate over fieldsData to update or add new fields
-    for (const [fieldName, fieldAttributes] of Object.entries(fieldsData)) {
-      if (existingFieldsMap.has(fieldName)) {
-        // Update existing field
-        const existingField = existingFieldsMap.get(fieldName);
-        await this.reportFieldRepository.update(existingField.id, {
-          ...fieldAttributes, // Spread operator to assign new attributes
-        });
-        existingFieldsMap.delete(fieldName); // Remove from map to track fields that are no longer provided
-      } else {
-        // Add new field
-        await this.reportFieldRepository.save({
-          ...fieldAttributes,
-          name: fieldName,
-          report: { id: reportId }, // Associate with the report
-        });
-      }
+    // Only copy editable columns: clients send back the whole report they
+    // fetched, which includes its id and relations.
+    const changes: Record<string, any> = {};
+    for (const key of ReportsService.EDITABLE_REPORT_KEYS) {
+      if (dto[key] !== undefined) changes[key] = dto[key];
+    }
+    if (changes.status !== undefined) {
+      changes.status = this.normalizeStatus(changes.status);
     }
 
-    // Any remaining fields in existingFieldsMap are not present in fieldsData and should be deleted
-    for (const [fieldName, existingField] of existingFieldsMap) {
-      await this.reportFieldRepository.delete(existingField.id);
+    // One transaction, so a rejected field change leaves the report untouched
+    return this.connection.transaction(async (manager) => {
+      const reportRepository = manager.getRepository(Report);
+      const where = { id, tenant: { id: tenantId } };
+
+      if (!(await reportRepository.findOne({ where }))) {
+        throw new NotFoundException(`Report with ID ${id} not found`);
+      }
+      if (Object.keys(changes).length > 0) {
+        await reportRepository.update(id, changes);
+      }
+      if (dto.fields) {
+        await this.updateReportFields(manager, id, dto.fields);
+      }
+
+      const updatedReport = await reportRepository.findOne({
+        where,
+        relations: ['fields', 'targetGroupCategory'],
+      });
+      updatedReport.fields?.sort((a, b) => a.id - b.id);
+      return updatedReport;
+    });
+  }
+
+  /**
+   * Make a report's fields match fieldsData: either a list of fields (the shape
+   * GET /reports/:id returns) or an object keyed by field name. Existing fields
+   * are matched by id, then name, so they keep the data submitted against them.
+   */
+  private async updateReportFields(
+    manager: EntityManager,
+    reportId: number,
+    fieldsData: Record<string, any>[] | Record<string, any>,
+  ): Promise<void> {
+    const incoming: Record<string, any>[] = Array.isArray(fieldsData)
+      ? fieldsData
+      : Object.entries(fieldsData).map(([name, attributes]) => ({
+          ...attributes,
+          name,
+        }));
+
+    const names = new Set<string>();
+    for (const field of incoming) {
+      if (typeof field?.name !== 'string' || !field.name.trim()) {
+        throw new BadRequestException('Every report field needs a name');
+      }
+      if (names.has(field.name)) {
+        throw new BadRequestException(`Duplicate field name "${field.name}"`);
+      }
+      names.add(field.name);
+    }
+
+    const fieldRepository = manager.getRepository(ReportField);
+    const remaining = await fieldRepository.find({
+      where: { report: { id: reportId } },
+    });
+    const take = (match: (field: ReportField) => boolean) => {
+      const index = remaining.findIndex(match);
+      return index === -1 ? undefined : remaining.splice(index, 1)[0];
+    };
+
+    // Resolve all id matches first, so a name match can't claim a field that
+    // another entry refers to by id.
+    const matches = incoming.map((field) =>
+      field.id ? take((f) => f.id === Number(field.id)) : undefined,
+    );
+    const toSave = incoming.map((field, index) => {
+      const entity =
+        matches[index] ??
+        take((f) => f.name === field.name) ??
+        Object.assign(new ReportField(), { report: { id: reportId } });
+      for (const key of ReportsService.EDITABLE_FIELD_KEYS) {
+        if (field[key] !== undefined) (entity as any)[key] = field[key];
+      }
+      entity.label = entity.label || entity.name;
+      return entity;
+    });
+    this.validateTotals(toSave);
+
+    // Whatever is left was removed by the user
+    if (remaining.length > 0) {
+      const withData = await manager.getRepository(ReportSubmissionData).find({
+        where: { reportField: { id: In(remaining.map((f) => f.id)) } },
+        relations: ['reportField'],
+      });
+      if (withData.length > 0) {
+        const used = [...new Set(withData.map((d) => d.reportField.name))];
+        throw new BadRequestException(
+          `Cannot remove fields that already have submitted data: ${used.join(
+            ', ',
+          )}. Set "hidden": true on them instead.`,
+        );
+      }
+      await fieldRepository.delete(remaining.map((f) => f.id));
+    }
+
+    if (toSave.length > 0) {
+      await fieldRepository.save(toSave);
     }
   }
 
@@ -1612,6 +1807,7 @@ export class ReportsService {
       });
 
       if (report?.fields) {
+        report.fields.sort((a, b) => a.id - b.id);
         columns = report.fields.map((field) => ({
           name: field.name,
           label: field.label || field.name,

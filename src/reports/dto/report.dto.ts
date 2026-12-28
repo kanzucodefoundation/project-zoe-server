@@ -10,6 +10,7 @@ export class ReportFieldDto {
   label: string;
   required: boolean;
   options?: OptionDto[]; // Optional property for radio or checkbox options
+  sumOf?: string[] | null; // Fields added up to calculate this one
 }
 
 export class OptionDto {

@@ -40,4 +40,11 @@ export class ReportField {
 
   @Column({ type: 'jsonb', nullable: true })
   options: any[]; // For fields like 'select', to store possible options
+
+  /**
+   * Names of number fields on the same report that are added up to give this
+   * field's value on submission. Null for fields the user fills in.
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  sumOf?: string[] | null;
 }

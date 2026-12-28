@@ -101,6 +101,7 @@ describe('ReportsService', () => {
       getTreeRepository: jest.fn().mockReturnValue(mockRepositories.groupTree),
       transaction: jest.fn(async (work: any) => {
         const manager = {
+          getRepository: mockConnection.getRepository,
           save: jest.fn((entity: any, entityOrEntities: any) => {
             if (entity === ReportSubmission) {
               return mockRepositories.reportSubmission.save(entityOrEntities);
@@ -319,6 +320,153 @@ describe('ReportsService', () => {
       } as any);
 
       expect(result).toEqual(updatedReport);
+    });
+
+    describe('fields', () => {
+      const save = (fields: any) =>
+        service.updateReport(1, { id: 1, fields } as any);
+
+      beforeEach(() => {
+        mockRepositories.report.findOne.mockResolvedValue({ id: 1 });
+        mockRepositories.reportField.delete = jest.fn();
+        mockRepositories.reportSubmissionData.find.mockResolvedValue([]);
+        mockRepositories.reportField.find.mockResolvedValue([
+          { id: 10, name: 'kids', label: 'Kids' },
+          { id: 11, name: 'mca', label: 'MCA' },
+        ]);
+      });
+
+      it('accepts the list shape, keeping ids on rename and adding new fields', async () => {
+        await save([
+          { id: 10, name: 'children', label: 'Children' },
+          { name: 'mca', label: 'MC Attendance' },
+          { name: 'hc1', label: 'HC1', type: 'number' },
+        ]);
+
+        const saved = mockRepositories.reportField.save.mock.calls[0][0];
+        expect(saved).toEqual([
+          { id: 10, name: 'children', label: 'Children' },
+          { id: 11, name: 'mca', label: 'MC Attendance' },
+          { name: 'hc1', label: 'HC1', type: 'number', report: { id: 1 } },
+        ]);
+        expect(mockRepositories.reportField.delete).not.toHaveBeenCalled();
+      });
+
+      it('still accepts an object keyed by field name', async () => {
+        await save({ kids: { label: 'Children' }, mca: {} });
+
+        const saved = mockRepositories.reportField.save.mock.calls[0][0];
+        expect(saved[0]).toEqual({ id: 10, name: 'kids', label: 'Children' });
+      });
+
+      it('deletes removed fields that have no submitted data', async () => {
+        await save([{ id: 10, name: 'kids' }]);
+
+        expect(mockRepositories.reportField.delete).toHaveBeenCalledWith([11]);
+      });
+
+      it('refuses to remove fields that have submitted data', async () => {
+        mockRepositories.reportSubmissionData.find.mockResolvedValue([
+          { reportField: { name: 'mca' } },
+        ]);
+
+        await expect(save([{ id: 10, name: 'kids' }])).rejects.toThrow(/mca/);
+        expect(mockRepositories.reportField.delete).not.toHaveBeenCalled();
+        expect(mockRepositories.reportField.save).not.toHaveBeenCalled();
+      });
+
+      it('rejects duplicate field names', async () => {
+        await expect(save([{ name: 'a' }, { name: 'a' }])).rejects.toThrow(
+          BadRequestException,
+        );
+      });
+
+      describe('sumOf', () => {
+        const number = (name: string, sumOf?: any) => ({
+          name,
+          type: 'number',
+          ...(sumOf === undefined ? {} : { sumOf }),
+        });
+
+        it('saves a valid total, and clears it with null', async () => {
+          await save([number('kids'), number('mca'), number('pga', ['kids'])]);
+          await save([number('kids'), number('mca'), number('pga', null)]);
+
+          const [first, second] =
+            mockRepositories.reportField.save.mock.calls.map(
+              ([fields]: any) => fields[2].sumOf,
+            );
+          expect(first).toEqual(['kids']);
+          expect(second).toBeNull();
+        });
+
+        it.each([
+          ['not a list', [number('pga', 'kids')], /list of field names/],
+          [
+            'a missing field',
+            [number('pga', ['gone'])],
+            /no field named "gone"/,
+          ],
+          ['itself', [number('pga', ['pga'])], /itself a total/],
+          [
+            'another total',
+            [number('kids'), number('a', ['kids']), number('b', ['a'])],
+            /"a" is itself a total/,
+          ],
+          [
+            'a repeated field',
+            [number('kids'), number('pga', ['kids', 'kids'])],
+            /more than once/,
+          ],
+          [
+            'a text field',
+            [{ name: 'notes', type: 'text' }, number('pga', ['notes'])],
+            /not a number field/,
+          ],
+          [
+            'a total that is not a number',
+            [number('kids'), { name: 'pga', type: 'text', sumOf: ['kids'] }],
+            /only number fields/,
+          ],
+        ])('rejects %s', async (_case, fields, message) => {
+          await expect(save(fields)).rejects.toThrow(message);
+          expect(mockRepositories.reportField.save).not.toHaveBeenCalled();
+          expect(mockRepositories.reportField.delete).not.toHaveBeenCalled();
+
+          await expect(
+            service.createReport(
+              { name: 'New', fields } as any,
+              { id: 1 } as any,
+            ),
+          ).rejects.toThrow(message);
+          expect(mockRepositories.report.save).not.toHaveBeenCalled();
+        });
+
+        it('rejects renaming a field that a stored total still lists', async () => {
+          mockRepositories.reportField.find.mockResolvedValue([
+            { id: 10, name: 'kids', type: 'number' },
+            { id: 12, name: 'pga', type: 'number', sumOf: ['kids'] },
+          ]);
+          await expect(
+            save([
+              { id: 10, name: 'children' },
+              { id: 12, name: 'pga' },
+            ]),
+          ).rejects.toThrow(/no field named "kids"/);
+        });
+      });
+    });
+
+    it('normalizes status casing and rejects unknown statuses', async () => {
+      mockRepositories.report.findOne.mockResolvedValue({ id: 1 });
+
+      await service.updateReport(1, { status: 'INACTIVE' } as any);
+      expect(mockRepositories.report.update).toHaveBeenCalledWith(1, {
+        status: ReportStatus.INACTIVE,
+      });
+      await expect(
+        service.updateReport(1, { status: 'nope' } as any),
+      ).rejects.toThrow(BadRequestException);
     });
   });
 
@@ -1021,7 +1169,18 @@ describe('ReportsService', () => {
       ).rejects.toThrow(BadRequestException);
     });
 
-    it('computes and persists PGA in the same transaction for whmSundayService reports', async () => {
+    // Values saved by the last submission, keyed by field name
+    const savedValues = (): Record<string, any> => {
+      const rows =
+        mockRepositories.reportSubmissionData.save.mock.calls.at(-1)[0];
+      const names = rows.map((row: any) => row.reportField.name);
+      expect(new Set(names).size).toBe(names.length);
+      return Object.fromEntries(
+        rows.map((row: any) => [row.reportField.name, row.fieldValue]),
+      );
+    };
+
+    it('computes and persists PGA in the same transaction', async () => {
       const sundayServiceReport = {
         ...baseReport,
         functionName: 'whmSundayService',
@@ -1037,7 +1196,10 @@ describe('ReportsService', () => {
         { name: 'hc1' },
         { name: 'hc2' },
         { name: 'hc3' },
-        { name: 'pga' },
+        {
+          name: 'pga',
+          sumOf: ['1Sv', '2Sv', 'YXP', 'kids', 'local', 'hc1', 'hc2', 'hc3'],
+        },
       ]);
 
       await service.submitReport(
@@ -1058,12 +1220,121 @@ describe('ReportsService', () => {
         mockUser,
       );
 
-      expect(mockRepositories.reportSubmissionData.save).toHaveBeenCalledWith(
-        expect.objectContaining({
-          reportField: { name: 'pga' },
-          fieldValue: '170',
-        }),
-      );
+      expect(savedValues()).toMatchObject({ pga: '170' });
+    });
+
+    describe('Sunday Service FOB and Region', () => {
+      const groups: Record<number, any> = {
+        10: { id: 10, name: 'WH Naalya', parentId: 20 },
+        20: {
+          id: 20,
+          name: 'Naalya FOB',
+          parentId: 30,
+          category: { name: 'Forward Operating Base' },
+        },
+        30: {
+          id: 30,
+          name: 'Greater Kampala East',
+          category: { name: 'Region' },
+        },
+      };
+      const submit = async (fieldNames: string[], data = {}) => {
+        mockRepositories.report.findOne.mockResolvedValue({
+          ...baseReport,
+          functionName: 'whmSundayService',
+        });
+        mockRepositories.reportField.find.mockResolvedValue(
+          ['groupId', ...fieldNames].map((name) => ({ name })),
+        );
+        mockRepositories.groupTree.findOne.mockImplementation(
+          async ({ where }: any) => groups[where.id] ?? null,
+        );
+        await service.submitReport(
+          1,
+          { data: { groupId: '10', ...data } },
+          mockUser,
+        );
+        return savedValues();
+      };
+
+      it('fills both from the location, ignoring client values', async () => {
+        const values = await submit(['fob', 'region'], { fob: 'Wrong' });
+        expect(values).toMatchObject({
+          fob: 'Naalya FOB',
+          region: 'Greater Kampala East',
+        });
+      });
+
+      it('skips fields the report does not have', async () => {
+        const values = await submit(['region']);
+        expect(values).toEqual({
+          groupId: '10',
+          region: 'Greater Kampala East',
+        });
+      });
+    });
+
+    describe('sumOf totals', () => {
+      // baseReport has no functionName: totals must not depend on it
+      const submit = async (
+        fieldNames: string[],
+        data: any,
+        sumOf: string[] | null = null,
+      ) => {
+        mockRepositories.report.findOne.mockResolvedValue(baseReport);
+        mockRepositories.reportField.find.mockResolvedValue([
+          ...['groupId', ...fieldNames].map((name) => ({ name })),
+          { name: 'salvations', sumOf },
+        ]);
+        await service.submitReport(
+          1,
+          { data: { groupId: '10', ...data } },
+          mockUser,
+        );
+        return savedValues();
+      };
+      const breakdown = [
+        'Salv-Enc',
+        'Salv-YXP',
+        'Salv-IH',
+        'Salv-MC',
+        'Salv-Oth',
+      ];
+
+      it('sums the breakdown, treating blanks as 0', async () => {
+        const values = await submit(
+          breakdown,
+          { 'Salv-Enc': '1', 'Salv-YXP': 2, 'Salv-IH': '', 'Salv-Oth': '4' },
+          breakdown,
+        );
+        expect(values.salvations).toBe('7');
+      });
+
+      it('overrides a value sent by the client, saving a single row', async () => {
+        const values = await submit(
+          breakdown,
+          { 'Salv-MC': '5', salvations: '3' },
+          breakdown,
+        );
+        expect(values.salvations).toBe('5');
+      });
+
+      it('adds up only the listed fields', async () => {
+        const values = await submit(
+          breakdown,
+          { 'Salv-Enc': '1', 'Salv-MC': '5' },
+          ['Salv-Enc'],
+        );
+        expect(values.salvations).toBe('1');
+      });
+
+      it('keeps the typed value when the field has no sumOf', async () => {
+        const values = await submit(breakdown, {
+          'Salv-MC': '5',
+          salvations: '3',
+        });
+        expect(values.salvations).toBe('3');
+      });
     });
   });
   describe('Report Submission Notifications (dispatch)', () => {
