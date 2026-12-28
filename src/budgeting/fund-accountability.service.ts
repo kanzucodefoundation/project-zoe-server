@@ -601,6 +601,15 @@ export class FundAccountabilityService {
       );
     }
 
+    const linkedReq = await this.requisitionRepo.findOne({
+      where: { id: acc.requisitionId, tenant: { id: tenantId } },
+    });
+    if (linkedReq?.status === RequisitionStatus.CLOSED) {
+      throw new ConflictException(
+        'This accountability cycle has already been closed.',
+      );
+    }
+
     // Balance is computed before the transaction. The accountability is APPROVED
     // so update() rejects concurrent line-item edits — the balance is stable.
     const { closingBalance } = await this.computeClosingBalance(id);
