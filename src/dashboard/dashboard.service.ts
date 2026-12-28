@@ -36,6 +36,8 @@ interface BirthdayEntry {
 }
 
 const UNKNOWN_ROOT_LABEL = 'Unknown';
+const SUNDAY_SERVICE_FUNCTION = 'whmSundayService';
+const SUNDAY_SERVICE_REPORT_NAME = 'Sunday Service Report';
 
 @Injectable()
 export class DashboardService {
@@ -64,45 +66,39 @@ export class DashboardService {
     timeRange: string = 'month',
     groupId?: number,
   ): Promise<any> {
-    // Get user's accessible groups
-    const userGroupIds =
-      await this.groupPermissionsService.getUserGroupIds(user);
+    // Groups the user leads, directly or through a parent group, narrowed to the
+    // selected group. Empty means the user may not see any numbers.
+    const allowedGroupIds = await this.resolveAccessibleGroupIds(user, groupId);
 
     // Get date range based on timeRange parameter
     const { startDate, endDate } = this.getDateRange(timeRange);
     const startPeriod = this.toDateString(startDate);
     const endPeriod = this.toDateString(endDate);
 
-    // Find the Sunday Service report
-    const sundayServiceReport = await this.reportRepository.findOne({
-      where: { name: 'Sunday Service Report' }, //@TODO This is too fragile. We need to use something else - probably a report category
-      relations: ['fields'],
+    // Every version of the Sunday Service report, including retired ones, so
+    // replacing the form keeps its history on the dashboard. Matched on
+    // functionName because names change between versions; the name match covers
+    // tenants whose report has no functionName.
+    const tenant = { id: this.tenantContext.requireTenant() };
+    const sundayServiceReports = await this.reportRepository.find({
+      where: [
+        { tenant, functionName: SUNDAY_SERVICE_FUNCTION },
+        { tenant, name: SUNDAY_SERVICE_REPORT_NAME },
+      ],
+      select: { id: true },
     });
 
-    if (!sundayServiceReport) {
+    if (sundayServiceReports.length === 0) {
       throw new NotFoundException('Sunday Service Report not found');
     }
+    const reportIds = sundayServiceReports.map((report) => report.id);
 
-    // Get submissions for this report
+    // Always filter by group, even when the list is empty: skipping the filter
+    // would return every location's submissions.
     const where: any = {
-      report: { id: sundayServiceReport.id },
+      report: { id: In(reportIds) },
+      group: { id: In(allowedGroupIds) },
     };
-
-    // Filter by specific group if provided, otherwise use user's accessible groups
-    if (groupId) {
-      // Verify user has access to this group
-      if (userGroupIds.includes(groupId)) {
-        // Get the selected group and all its descendants
-        const groupIdsToFilter = await this.getGroupAndDescendantIds(groupId);
-        // Only include groups the user has access to
-        const allowedGroupIds = groupIdsToFilter.filter((id) =>
-          userGroupIds.includes(id),
-        );
-        where.group = { id: In(allowedGroupIds) };
-      }
-    } else if (userGroupIds.length > 0) {
-      where.group = { id: In(userGroupIds) };
-    }
 
     // Filter by reporting period, not submittedAt (see CLAUDE.md: reportingPeriod
     // is the time axis for trend/period queries; submittedAt is audit-only)
@@ -130,14 +126,10 @@ export class DashboardService {
     );
 
     // PGA trend and location ranking, scoped to the same group selection
-    const chartGroupIds = await this.resolveAccessibleGroupIds(user, groupId);
-    const pgaTrend = await this.getPgaTrend(
-      sundayServiceReport.id,
-      chartGroupIds,
-    );
+    const pgaTrend = await this.getPgaTrend(reportIds, allowedGroupIds);
     const locationRanking = await this.getLocationPgaRanking(
-      sundayServiceReport.id,
-      chartGroupIds,
+      reportIds,
+      allowedGroupIds,
     );
 
     return {
@@ -312,17 +304,30 @@ export class DashboardService {
   }
 
   /**
-   * Weekly PGA totals (last 12 reporting periods) across the given groups,
-   * oldest first - for the dashboard trend chart.
+   * PGA totals for the last 12 service dates across the given groups, oldest
+   * first - for the dashboard trend chart. Uses the date entered on the report,
+   * because a report submitted late has the reportingPeriod of the week it was
+   * submitted in. Forms without a date field fall back to reportingPeriod.
    */
   private async getPgaTrend(
-    reportId: number,
+    reportIds: number[],
     groupIds: number[],
-    weeks = 12,
+    limit = 12,
   ): Promise<PgaTrendPoint[]> {
     if (groupIds.length === 0) {
       return [];
     }
+
+    const serviceDate = `COALESCE(
+      (SELECT LEFT(date_data."fieldValue", 10)
+       FROM "report_submission_data" date_data
+       JOIN "report_field" date_field ON date_field."id" = date_data."reportFieldId"
+       WHERE date_data."reportSubmissionId" = rs.id
+         AND date_field."name" = 'date'
+         AND date_data."fieldValue" ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'
+       LIMIT 1),
+      to_char(rs.reportingPeriod, 'YYYY-MM-DD')
+    )`;
 
     const rows = await this.reportSubmissionRepository
       .createQueryBuilder('rs')
@@ -330,18 +335,18 @@ export class DashboardService {
       .innerJoin('rs.group', 'g')
       .innerJoin('rs.submissionData', 'rsd')
       .innerJoin('rsd.reportField', 'rf')
-      .select("to_char(rs.reportingPeriod, 'YYYY-MM-DD')", 'period')
+      .select(serviceDate, 'service_date')
       .addSelect('SUM(rsd."fieldValue"::numeric)', 'total')
-      .where('r.id = :reportId', { reportId })
+      .where('r.id IN (:...reportIds)', { reportIds })
       .andWhere('rf.name = :fieldName', { fieldName: 'pga' })
       .andWhere('g.id IN (:...groupIds)', { groupIds })
-      .groupBy("to_char(rs.reportingPeriod, 'YYYY-MM-DD')")
-      .orderBy("to_char(rs.reportingPeriod, 'YYYY-MM-DD')", 'DESC')
-      .limit(weeks)
+      .groupBy('service_date')
+      .orderBy('service_date', 'DESC')
+      .limit(limit)
       .getRawMany();
 
     return rows
-      .map((row) => ({ period: row.period, total: Number(row.total) }))
+      .map((row) => ({ period: row.service_date, total: Number(row.total) }))
       .reverse();
   }
 
@@ -350,7 +355,7 @@ export class DashboardService {
    * first - for the dashboard location ranking chart.
    */
   private async getLocationPgaRanking(
-    reportId: number,
+    reportIds: number[],
     groupIds: number[],
     limit = 10,
   ): Promise<LocationPgaRanking[]> {
@@ -363,7 +368,7 @@ export class DashboardService {
       .innerJoin('rs.report', 'r')
       .innerJoin('rs.group', 'g')
       .select("MAX(to_char(rs.reportingPeriod, 'YYYY-MM-DD'))", 'period')
-      .where('r.id = :reportId', { reportId })
+      .where('r.id IN (:...reportIds)', { reportIds })
       .andWhere('g.id IN (:...groupIds)', { groupIds })
       .getRawOne();
 
@@ -380,7 +385,7 @@ export class DashboardService {
       .select('g.id', 'groupId')
       .addSelect('g.name', 'name')
       .addSelect('rsd."fieldValue"::numeric', 'pga')
-      .where('r.id = :reportId', { reportId })
+      .where('r.id IN (:...reportIds)', { reportIds })
       .andWhere('rf.name = :fieldName', { fieldName: 'pga' })
       .andWhere('g.id IN (:...groupIds)', { groupIds })
       .andWhere("to_char(rs.reportingPeriod, 'YYYY-MM-DD') = :period", {
@@ -397,9 +402,9 @@ export class DashboardService {
     }));
   }
   /**
- * The (month, day) pairs for today through the next 6 days, used to filter
- * contacts at the SQL level instead of loading every contact in the tenant.
- */
+   * The (month, day) pairs for today through the next 6 days, used to filter
+   * contacts at the SQL level instead of loading every contact in the tenant.
+   */
   private getBirthdayWindowDays(today: Date): { month: number; day: number }[] {
     const days: { month: number; day: number }[] = [];
     for (let i = 0; i <= 6; i++) {
@@ -494,7 +499,9 @@ export class DashboardService {
       current = hierarchy.get(current.parentId);
     }
 
-    return current?.purpose === GroupCategoryPurpose.LOCATION ? current.name : null;
+    return current?.purpose === GroupCategoryPurpose.LOCATION
+      ? current.name
+      : null;
   }
 
   /**
@@ -520,7 +527,9 @@ export class DashboardService {
    * as the fallback label when a contact has no resolvable Location
    * ancestor, instead of a generic placeholder string.
    */
-  private resolveTenantRootName(hierarchy: Map<number, GroupHierarchyEntry>): string {
+  private resolveTenantRootName(
+    hierarchy: Map<number, GroupHierarchyEntry>,
+  ): string {
     const roots = [...hierarchy.values()].filter((g) => g.parentId == null);
 
     if (roots.length === 0) {
@@ -600,7 +609,9 @@ export class DashboardService {
             hierarchy,
           );
           const resolvedLocation =
-            locationNames.length > 0 ? locationNames.join(', ') : rootFallbackName;
+            locationNames.length > 0
+              ? locationNames.join(', ')
+              : rootFallbackName;
 
           for (let i = 0; i <= 6; i++) {
             const checkDate = new Date(today);
@@ -626,12 +637,16 @@ export class DashboardService {
           return null;
         } catch (error) {
           this.logger.warn(
-            `Failed to resolve birthday entry for contact ${contact.id}: ${error instanceof Error ? error.message : error}`,
+            `Failed to resolve birthday entry for contact ${contact.id}: ${
+              error instanceof Error ? error.message : error
+            }`,
           );
           return null;
         }
       })
-      .filter((item): item is BirthdayEntry & { _sortDate: Date } => item !== null)
+      .filter(
+        (item): item is BirthdayEntry & { _sortDate: Date } => item !== null,
+      )
       .sort((a, b) => a._sortDate.getTime() - b._sortDate.getTime())
       .map(({ _sortDate, ...birthday }) => birthday);
 

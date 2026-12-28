@@ -65,7 +65,11 @@ export class ReportsController {
         userId: request.user?.id,
       },
     });
-    return await this.reportService.submitReport(reportId, submissionDto, request.user);
+    return await this.reportService.submitReport(
+      reportId,
+      submissionDto,
+      request.user,
+    );
   }
 
   @Get('submissions/me')
@@ -136,7 +140,7 @@ export class ReportsController {
     });
     return await this.reportService.getWeeklyMcaSummary(request.user);
   }
-  
+
   @Get('submissions/:id')
   async getSubmissionDetails(
     @Param('id', ParseIntPipe) id: number,
@@ -154,7 +158,10 @@ export class ReportsController {
   }
 
   @Get(':id')
-  async getReport(@Param('id') reportId: number): Promise<Report> {
+  async getReport(
+    @Param('id') reportId: number,
+    @Query('includeInactive') includeInactive?: string,
+  ): Promise<Report> {
     this.logger.apiLog('log', 'Get report request received', {
       operation: 'getReport',
       resource: 'reports',
@@ -176,7 +183,10 @@ export class ReportsController {
       throw new BadRequestException('Invalid report ID provided');
     }
 
-    return await this.reportService.getReport(parsedId);
+    return await this.reportService.getReport(
+      parsedId,
+      includeInactive === 'true',
+    );
   }
 
   @Put(':id')
@@ -188,7 +198,10 @@ export class ReportsController {
   }
 
   @Get()
-  async getAllReports(@Request() request): Promise<{ reports: any[] }> {
+  async getAllReports(
+    @Request() request,
+    @Query('includeInactive') includeInactive?: string,
+  ): Promise<{ reports: any[] }> {
     try {
       this.logger.apiLog('log', 'Starting get all reports request', {
         operation: 'getAllReports',
@@ -196,7 +209,10 @@ export class ReportsController {
         userId: request.user?.id,
       });
 
-      const result = await this.reportService.getAllReports(request.user);
+      const result = await this.reportService.getAllReports(
+        request.user,
+        includeInactive === 'true',
+      );
 
       this.logger.apiLog('log', 'Successfully retrieved all reports', {
         operation: 'getAllReports',
@@ -264,14 +280,18 @@ export class ReportsController {
     @Param('reportId') reportId: number,
     @Param('submissionId') submissionId: number,
   ) {
-    this.logger.apiLog('log', 'Get specific report submission request received', {
-      operation: 'getReportSubmission',
-      resource: 'reports',
-      metadata: {
-        reportId,
-        submissionId,
+    this.logger.apiLog(
+      'log',
+      'Get specific report submission request received',
+      {
+        operation: 'getReportSubmission',
+        resource: 'reports',
+        metadata: {
+          reportId,
+          submissionId,
+        },
       },
-    });
+    );
     return this.reportService.getReportSubmission(reportId, submissionId);
   }
 
@@ -296,7 +316,7 @@ export class ReportsController {
       parentGroupIdList,
     );
   }
-  
+
   @Get('mc/compliance')
   @Header('Cache-Control', 'no-store')
   async getMcSubmissionCompliance(
@@ -340,23 +360,23 @@ export class ReportsController {
    */
   private parseLocalDate(value?: unknown): Date | undefined | null {
     if (value === undefined) return undefined;
-    if (typeof value !== 'string') return null;    
+    if (typeof value !== 'string') return null;
     const normalized = value.trim();
-    if (normalized === '') return undefined;    
-    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(normalized);    
+    if (normalized === '') return undefined;
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(normalized);
     if (match) {
-        const [, y, m, d] = match;
-        const date = new Date(Number(y), Number(m) - 1, Number(d));
-        if (
-            date.getFullYear() !== Number(y) ||
-            date.getMonth() !== Number(m) - 1 ||
-            date.getDate() !== Number(d)
-        ) {
-            return null;
-        }        
-        return date;
-    } else {
+      const [, y, m, d] = match;
+      const date = new Date(Number(y), Number(m) - 1, Number(d));
+      if (
+        date.getFullYear() !== Number(y) ||
+        date.getMonth() !== Number(m) - 1 ||
+        date.getDate() !== Number(d)
+      ) {
         return null;
+      }
+      return date;
+    } else {
+      return null;
     }
   }
 }

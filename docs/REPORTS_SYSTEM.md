@@ -68,6 +68,22 @@ Defined by `FieldType` enum:
 | `select` | Dropdown — options stored in `field.options[]`. Supports `dynamic_group_selector` for database-driven group lists (see `docs/ReportFields.md`). |
 | `checkbox` | Boolean |
 
+### Calculated totals (`sumOf`)
+
+Set `sumOf` on a `number` field to calculate it from other fields on submission:
+
+```json
+{ "name": "pga", "label": "Total", "type": "number", "hidden": true,
+  "sumOf": ["1Sv", "2Sv", "YXP", "kids"] }
+```
+
+- The calculated value replaces anything the client sends. Blanks count as 0.
+- Listed fields must exist on the report, be `number` fields, and not be totals
+  themselves. This is checked when the report is saved.
+- To stop calculating a field, set `"sumOf": null`. Leaving the key out of an
+  update keeps the current setting.
+- Changes apply to new submissions only; stored totals are not recalculated.
+
 ---
 
 ## `submittedAt` vs `reportingPeriod`

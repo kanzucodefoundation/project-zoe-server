@@ -18,6 +18,7 @@ interface FieldDef {
   required?: boolean;
   hidden?: boolean;
   options?: any[];
+  sumOf?: string[];
 }
 
 interface ReportDef {
@@ -187,8 +188,14 @@ const WHM_REPORTS: ReportDef[] = [
         required: true,
       },
       { name: 'kids', label: 'Kids', type: FieldType.NUMBER, required: true },
-      // PGA = 1Sv + 2Sv + YXP + kids — computed by backend, hidden from submission form
-      { name: 'pga', label: 'PGA', type: FieldType.NUMBER, hidden: true },
+      // Calculated on submission, hidden from the submission form
+      {
+        name: 'pga',
+        label: 'PGA',
+        type: FieldType.NUMBER,
+        hidden: true,
+        sumOf: ['1Sv', '2Sv', 'YXP', 'kids', 'local', 'hc1', 'hc2', 'hc3'],
+      },
       // Optional slots
       { name: 'local', label: 'Local Language', type: FieldType.NUMBER },
       { name: 'hc1', label: 'HC 1', type: FieldType.NUMBER },
@@ -338,6 +345,7 @@ export class WhmReportsSeedService {
           field.required = f.required ?? false;
           field.hidden = f.hidden ?? false;
           field.options = f.options ?? null;
+          field.sumOf = f.sumOf ?? null;
           field.report = existing;
           await this.fieldRepo.save(field);
         }
@@ -377,6 +385,7 @@ export class WhmReportsSeedService {
         field.required = f.required ?? false;
         field.hidden = f.hidden ?? false;
         field.options = f.options ?? null;
+        field.sumOf = f.sumOf ?? null;
         field.report = report;
         await this.fieldRepo.save(field);
       }
