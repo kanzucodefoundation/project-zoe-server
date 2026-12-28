@@ -97,6 +97,7 @@ export class TenantsService {
       groupCategoriesService,
       googleService,
       groupMembershipService,
+      tenantDetails.id,
     );
 
     Logger.log(`Tenant setup completed: ${tenantName}`);
