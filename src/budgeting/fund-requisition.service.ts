@@ -6,7 +6,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { Connection, Repository } from 'typeorm';
+import { Connection, In, Repository } from 'typeorm';
 import { FundRequisition } from './entities/fund-requisition.entity';
 import { RequisitionLineItem } from './entities/requisition-line-item.entity';
 import { RequisitionStatus } from './enums/requisition.enum';
@@ -17,6 +17,7 @@ import {
   UpdateRequisitionDto,
 } from './dto/requisition.dto';
 import { TenantContext } from '../shared/tenant/tenant-context';
+import { AuthorizationService } from '../authorization/authorization.service';
 import { Tenant } from '../tenants/entities/tenant.entity';
 import { AuditLogService } from '../audit/audit.service';
 import { AuditAction } from '../audit/entities/audit-log.entity';
@@ -43,6 +44,7 @@ export class FundRequisitionService {
     private readonly auditLog: AuditLogService,
     private readonly makerChecker: MakerCheckerService,
     private readonly accountabilityService: FundAccountabilityService,
+    private readonly authorization: AuthorizationService,
   ) {
     this.connection = connection;
     this.requisitionRepo = connection.getRepository(FundRequisition);
@@ -65,6 +67,11 @@ export class FundRequisitionService {
         'The selected budget does not exist or is not approved.',
       );
     }
+    await this.authorization.assertPermission(
+      user,
+      'CREATE_REQUISITION',
+      budget.groupId,
+    );
 
     const outstanding = await this.requisitionRepo.findOne({
       where: {
@@ -129,10 +136,24 @@ export class FundRequisitionService {
     return this.findOne(saved.id);
   }
 
-  async findAll(dto: SearchRequisitionDto): Promise<FundRequisition[]> {
+  async findAll(
+    dto: SearchRequisitionDto,
+    user: any,
+  ): Promise<FundRequisition[]> {
     const tenantId = this.tenantContext.requireTenant();
-    const where: any = { tenant: { id: tenantId } };
-    if (dto.groupId) where.groupId = dto.groupId;
+    const groupIds = await this.authorization.getGroupIdsByPermission(
+      user,
+      'VIEW_FINANCE',
+    );
+    const scopedGroupIds = dto.groupId
+      ? groupIds.filter((id) => id === dto.groupId)
+      : groupIds;
+    if (scopedGroupIds.length === 0) return [];
+
+    const where: any = {
+      tenant: { id: tenantId },
+      groupId: In(scopedGroupIds),
+    };
     if (dto.fiscalYear) where.fiscalYear = dto.fiscalYear;
     if (dto.status) where.status = dto.status;
     return this.requisitionRepo.find({
@@ -141,7 +162,19 @@ export class FundRequisitionService {
     });
   }
 
-  async findOne(id: number): Promise<FundRequisition> {
+  async findOneForUser(id: number, user: any): Promise<FundRequisition> {
+    const req = await this.findOne(id);
+    await this.authorization.assertPermission(
+      user,
+      'VIEW_FINANCE',
+      req.groupId,
+    );
+    return req;
+  }
+
+  // Loads without a permission check, for use inside operations that do their
+  // own. Requests to read a record must go through findOneForUser().
+  private async findOne(id: number): Promise<FundRequisition> {
     const tenantId = this.tenantContext.requireTenant();
     const req = await this.requisitionRepo.findOne({
       where: { id, tenant: { id: tenantId } },
@@ -159,6 +192,11 @@ export class FundRequisitionService {
   ): Promise<FundRequisition> {
     const tenantId = this.tenantContext.requireTenant();
     const req = await this.findOne(id);
+    await this.authorization.assertPermission(
+      user,
+      'CREATE_REQUISITION',
+      req.groupId,
+    );
 
     if (req.status !== RequisitionStatus.DRAFT) {
       throw new BadRequestException(
@@ -216,6 +254,11 @@ export class FundRequisitionService {
   async remove(id: number, user: any): Promise<void> {
     const tenantId = this.tenantContext.requireTenant();
     const req = await this.findOne(id);
+    await this.authorization.assertPermission(
+      user,
+      'CREATE_REQUISITION',
+      req.groupId,
+    );
 
     if (req.status !== RequisitionStatus.DRAFT) {
       throw new BadRequestException('Only DRAFT requisitions can be deleted.');
@@ -245,6 +288,11 @@ export class FundRequisitionService {
   ): Promise<FundRequisition> {
     const tenantId = this.tenantContext.requireTenant();
     const req = await this.findOne(id);
+    await this.authorization.assertPermission(
+      user,
+      'CREATE_REQUISITION',
+      req.groupId,
+    );
 
     if (req.status !== RequisitionStatus.DRAFT) {
       throw new BadRequestException(
@@ -279,6 +327,11 @@ export class FundRequisitionService {
   ): Promise<FundRequisition> {
     const tenantId = this.tenantContext.requireTenant();
     const req = await this.findOne(id);
+    await this.authorization.assertPermission(
+      user,
+      'REVIEW_REQUISITION',
+      req.groupId,
+    );
 
     if (req.status !== RequisitionStatus.SUBMITTED) {
       throw new BadRequestException(
@@ -314,6 +367,11 @@ export class FundRequisitionService {
   ): Promise<FundRequisition> {
     const tenantId = this.tenantContext.requireTenant();
     const req = await this.findOne(id);
+    await this.authorization.assertPermission(
+      user,
+      'APPROVE_REQUISITION',
+      req.groupId,
+    );
 
     if (req.status !== RequisitionStatus.SUBMITTED) {
       throw new BadRequestException(
@@ -401,6 +459,11 @@ export class FundRequisitionService {
   ): Promise<FundRequisition> {
     const tenantId = this.tenantContext.requireTenant();
     const req = await this.findOne(id);
+    await this.authorization.assertPermission(
+      user,
+      'REVIEW_REQUISITION',
+      req.groupId,
+    );
 
     await this.makerChecker.recordAction({
       tenantId,
@@ -424,6 +487,11 @@ export class FundRequisitionService {
   ): Promise<FundRequisition> {
     const tenantId = this.tenantContext.requireTenant();
     const req = await this.findOne(id);
+    await this.authorization.assertPermission(
+      user,
+      'REVIEW_REQUISITION',
+      req.groupId,
+    );
 
     await this.makerChecker.recordAction({
       tenantId,
@@ -523,8 +591,9 @@ export class FundRequisitionService {
     return this.findOne(id);
   }
 
-  async getHistory(id: number) {
+  async getHistory(id: number, user: any) {
     const tenantId = this.tenantContext.requireTenant();
+    await this.findOneForUser(id, user);
     return this.makerChecker.getHistory(
       tenantId,
       MakerCheckerEntityType.REQUISITION,

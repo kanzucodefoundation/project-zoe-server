@@ -40,8 +40,8 @@ export class BudgetController {
   }
 
   @Get(':id')
-  findOne(@Param('id', ParseIntPipe) id: number) {
-    return this.service.findOneDisplay(id);
+  findOne(@Param('id', ParseIntPipe) id: number, @Request() req: any) {
+    return this.service.findOneDisplay(id, req.user);
   }
 
   @Post()
@@ -114,12 +114,12 @@ export class BudgetController {
   }
 
   @Get(':id/summary')
-  summary(@Param('id', ParseIntPipe) id: number) {
-    return this.service.computeSummary(id);
+  summary(@Param('id', ParseIntPipe) id: number, @Request() req: any) {
+    return this.service.computeSummary(id, req.user);
   }
 
   @Get(':id/history')
-  history(@Param('id', ParseIntPipe) id: number) {
-    return this.service.getHistory(id);
+  history(@Param('id', ParseIntPipe) id: number, @Request() req: any) {
+    return this.service.getHistory(id, req.user);
   }
 }

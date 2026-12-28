@@ -1,9 +1,4 @@
-import {
-  ForbiddenException,
-  Inject,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { Connection, In, Like, Not, Repository } from 'typeorm';
 import { Budget } from './entities/budget.entity';
 import { BudgetLineItem } from './entities/budget-line-item.entity';
@@ -18,7 +13,8 @@ import {
   MakerCheckerAction,
   MakerCheckerEntityType,
 } from '../maker-checker/enums/maker-checker.enum';
-import { GroupPermissionsService } from '../groups/services/group-permissions.service';
+import { AuthorizationService } from '../authorization/authorization.service';
+import { GroupTreeService } from '../groups/services/group-tree.service';
 import { TenantContext } from '../shared/tenant/tenant-context';
 import Group from '../groups/entities/group.entity';
 import {
@@ -41,7 +37,8 @@ export class FinanceOverviewService {
 
   constructor(
     @Inject('CONNECTION') connection: Connection,
-    private readonly groupPermissions: GroupPermissionsService,
+    private readonly authorization: AuthorizationService,
+    private readonly groupTreeService: GroupTreeService,
     private readonly tenantContext: TenantContext,
   ) {
     this.budgetRepo = connection.getRepository(Budget);
@@ -59,15 +56,7 @@ export class FinanceOverviewService {
   ): Promise<GroupOverviewResult> {
     const tenantId = this.tenantContext.requireTenant();
 
-    const hasPermission = await this.groupPermissions.hasPermissionForGroup(
-      user,
-      groupId,
-    );
-    if (!hasPermission) {
-      throw new ForbiddenException(
-        'You do not have permission to view this group.',
-      );
-    }
+    await this.authorization.assertPermission(user, 'VIEW_FINANCE', groupId);
 
     const group = await this.groupRepo.findOne({
       where: { id: groupId, tenant: { id: tenantId } },
@@ -117,10 +106,11 @@ export class FinanceOverviewService {
     const rows: GroupOverviewRow[] = [];
 
     for (const child of children) {
-      const subtreeIds = await this.groupPermissions.getDescendantGroupIds([
+      // Includes child.id itself, so it must not be added again: a duplicate
+      // would double-count pendingMyAction below.
+      const allGroupIds = await this.groupTreeService.getGroupAndAllChildren([
         child.id,
       ]);
-      const allGroupIds = [child.id, ...subtreeIds];
 
       const {
         budget,

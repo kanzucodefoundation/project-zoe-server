@@ -30,13 +30,13 @@ export class FundAccountabilityController {
   constructor(private readonly service: FundAccountabilityService) {}
 
   @Get()
-  findAll(@Query() query: SearchAccountabilityDto) {
-    return this.service.findAll(query);
+  findAll(@Query() query: SearchAccountabilityDto, @Request() req: any) {
+    return this.service.findAll(query, req.user);
   }
 
   @Get(':id')
-  findOne(@Param('id', ParseIntPipe) id: number) {
-    return this.service.findOne(id);
+  findOne(@Param('id', ParseIntPipe) id: number, @Request() req: any) {
+    return this.service.findOneForUser(id, req.user);
   }
 
   @Post()
@@ -109,13 +109,13 @@ export class FundAccountabilityController {
   }
 
   @Get(':id/balance')
-  balance(@Param('id', ParseIntPipe) id: number) {
-    return this.service.computeClosingBalance(id);
+  balance(@Param('id', ParseIntPipe) id: number, @Request() req: any) {
+    return this.service.getClosingBalance(id, req.user);
   }
 
   @Get(':id/history')
-  history(@Param('id', ParseIntPipe) id: number) {
-    return this.service.getHistory(id);
+  history(@Param('id', ParseIntPipe) id: number, @Request() req: any) {
+    return this.service.getHistory(id, req.user);
   }
 
   @Post(':id/line-items/unplanned')

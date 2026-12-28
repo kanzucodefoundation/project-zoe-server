@@ -225,8 +225,15 @@ export class BudgetService {
     return budget;
   }
 
-  async findOneDisplay(id: number): Promise<BudgetDisplayResponse> {
+  async findOneDisplay(id: number, user: any): Promise<BudgetDisplayResponse> {
     const budget = await this.findOne(id);
+
+    await this.authorization.assertPermission(
+      user,
+      'VIEW_BUDGET',
+      budget.groupId,
+    );
+
     const tenantId = this.tenantContext.requireTenant();
 
     const codes = [
@@ -364,6 +371,12 @@ export class BudgetService {
   async remove(id: number, user: any): Promise<void> {
     const tenantId = this.tenantContext.requireTenant();
     const budget = await this.findOne(id);
+
+    await this.authorization.assertPermission(
+      user,
+      'EDIT_BUDGET',
+      budget.groupId,
+    );
 
     if (budget.status !== BudgetStatus.DRAFT) {
       throw new BadRequestException('Only DRAFT budgets can be deleted.');
@@ -509,6 +522,12 @@ export class BudgetService {
     const tenantId = this.tenantContext.requireTenant();
     const budget = await this.findOne(id);
 
+    await this.authorization.assertPermission(
+      user,
+      'REVIEW_BUDGET',
+      budget.groupId,
+    );
+
     await this.makerChecker.recordAction({
       tenantId,
       entityType: MakerCheckerEntityType.BUDGET,
@@ -532,6 +551,12 @@ export class BudgetService {
     const tenantId = this.tenantContext.requireTenant();
     const budget = await this.findOne(id);
 
+    await this.authorization.assertPermission(
+      user,
+      'REVIEW_BUDGET',
+      budget.groupId,
+    );
+
     await this.makerChecker.recordAction({
       tenantId,
       entityType: MakerCheckerEntityType.BUDGET,
@@ -550,6 +575,12 @@ export class BudgetService {
   async close(id: number, user: any): Promise<Budget> {
     const budget = await this.findOne(id);
 
+    await this.authorization.assertPermission(
+      user,
+      'APPROVE_BUDGET',
+      budget.groupId,
+    );
+
     if (budget.status !== BudgetStatus.APPROVED) {
       throw new BadRequestException('Only APPROVED budgets can be closed.');
     }
@@ -558,8 +589,14 @@ export class BudgetService {
     return this.budgetRepo.save(budget);
   }
 
-  async computeSummary(id: number) {
+  async computeSummary(id: number, user: any) {
     const budget = await this.findOne(id);
+
+    await this.authorization.assertPermission(
+      user,
+      'VIEW_BUDGET',
+      budget.groupId,
+    );
 
     if (!this.plugin) {
       return null;
@@ -568,8 +605,16 @@ export class BudgetService {
     return this.plugin.computeAllocationSummary(budget, budget.lineItems ?? []);
   }
 
-  async getHistory(id: number) {
+  async getHistory(id: number, user: any) {
     const tenantId = this.tenantContext.requireTenant();
+    const budget = await this.findOne(id);
+
+    await this.authorization.assertPermission(
+      user,
+      'VIEW_BUDGET',
+      budget.groupId,
+    );
+
     return this.makerChecker.getHistory(
       tenantId,
       MakerCheckerEntityType.BUDGET,

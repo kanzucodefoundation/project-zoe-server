@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
@@ -8,6 +9,7 @@ import { Connection, IsNull, Repository } from 'typeorm';
 import { Role } from './entities/role.entity';
 import { RoleAssignment } from './entities/role-assignment.entity';
 import { ALL_PERMISSIONS, PERMISSIONS } from './authorization.constants';
+import { AuthorizationService } from './authorization.service';
 import { AuditLogService } from '../audit/audit.service';
 import { AuditAction } from '../audit/entities/audit-log.entity';
 import { TenantContext } from '../shared/tenant/tenant-context';
@@ -23,9 +25,24 @@ export class RolesService {
     @Inject('CONNECTION') connection: Connection,
     private readonly auditLogService: AuditLogService,
     private readonly tenantContext: TenantContext,
+    private readonly authorization: AuthorizationService,
   ) {
     this.roleRepo = connection.getRepository(Role);
     this.assignmentRepo = connection.getRepository(RoleAssignment);
+  }
+
+  // Roles belong to the whole tenant rather than to a group, so holding
+  // MANAGE_ROLES at any group is enough.
+  private async assertCanManageRoles(principal: UserDto): Promise<void> {
+    const groupIds = await this.authorization.getGroupIdsByPermission(
+      principal,
+      PERMISSIONS.MANAGE_ROLES.key,
+    );
+    if (groupIds.length === 0) {
+      throw new ForbiddenException(
+        `Permission '${PERMISSIONS.MANAGE_ROLES.key}' is required to change roles`,
+      );
+    }
   }
 
   async findAll(): Promise<Role[]> {
@@ -44,6 +61,7 @@ export class RolesService {
     dto: { name: string; description?: string; permissions: string[] },
     performedBy: UserDto,
   ): Promise<Role> {
+    await this.assertCanManageRoles(performedBy);
     const tenantId = this.tenantContext.requireTenant();
 
     const invalid = dto.permissions.filter(
@@ -82,6 +100,7 @@ export class RolesService {
     dto: { name?: string; description?: string; permissions?: string[] },
     performedBy: UserDto,
   ): Promise<Role> {
+    await this.assertCanManageRoles(performedBy);
     const role = await this.findOne(id);
     const tenantId = this.tenantContext.requireTenant();
 
@@ -115,6 +134,7 @@ export class RolesService {
   }
 
   async remove(id: number, performedBy: UserDto): Promise<void> {
+    await this.assertCanManageRoles(performedBy);
     const role = await this.findOne(id);
     const tenantId = this.tenantContext.requireTenant();
 

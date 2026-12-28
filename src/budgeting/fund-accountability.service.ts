@@ -6,7 +6,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { Connection, QueryFailedError, Repository } from 'typeorm';
+import { Connection, In, QueryFailedError, Repository } from 'typeorm';
 import { FundAccountability } from './entities/fund-accountability.entity';
 import { AccountabilityLineItem } from './entities/accountability-line-item.entity';
 import { FundRequisition } from './entities/fund-requisition.entity';
@@ -20,6 +20,7 @@ import {
   UpdateAccountabilityDto,
 } from './dto/accountability.dto';
 import { TenantContext } from '../shared/tenant/tenant-context';
+import { AuthorizationService } from '../authorization/authorization.service';
 import { Tenant } from '../tenants/entities/tenant.entity';
 import { AuditLogService } from '../audit/audit.service';
 import { AuditAction } from '../audit/entities/audit-log.entity';
@@ -45,6 +46,7 @@ export class FundAccountabilityService {
     private readonly tenantContext: TenantContext,
     private readonly auditLog: AuditLogService,
     private readonly makerChecker: MakerCheckerService,
+    private readonly authorization: AuthorizationService,
   ) {
     this.connection = connection;
     this.accountabilityRepo = connection.getRepository(FundAccountability);
@@ -69,6 +71,11 @@ export class FundAccountabilityService {
         `Requisition #${dto.requisitionId} not found`,
       );
     }
+    await this.authorization.assertPermission(
+      user,
+      'SUBMIT_ACCOUNTABILITY',
+      requisition.groupId,
+    );
     if (requisition.status !== RequisitionStatus.DISBURSED) {
       throw new BadRequestException(
         'Accountability can only be created against a DISBURSED requisition.',
@@ -141,10 +148,24 @@ export class FundAccountabilityService {
     return this.findOne(saved.id);
   }
 
-  async findAll(dto: SearchAccountabilityDto): Promise<FundAccountability[]> {
+  async findAll(
+    dto: SearchAccountabilityDto,
+    user: any,
+  ): Promise<FundAccountability[]> {
     const tenantId = this.tenantContext.requireTenant();
-    const where: any = { tenant: { id: tenantId } };
-    if (dto.groupId) where.groupId = dto.groupId;
+    const groupIds = await this.authorization.getGroupIdsByPermission(
+      user,
+      'VIEW_FINANCE',
+    );
+    const scopedGroupIds = dto.groupId
+      ? groupIds.filter((id) => id === dto.groupId)
+      : groupIds;
+    if (scopedGroupIds.length === 0) return [];
+
+    const where: any = {
+      tenant: { id: tenantId },
+      groupId: In(scopedGroupIds),
+    };
     if (dto.status) where.status = dto.status;
     if (dto.requisitionId) where.requisitionId = dto.requisitionId;
     return this.accountabilityRepo.find({
@@ -153,7 +174,19 @@ export class FundAccountabilityService {
     });
   }
 
-  async findOne(id: number): Promise<FundAccountability> {
+  async findOneForUser(id: number, user: any): Promise<FundAccountability> {
+    const acc = await this.findOne(id);
+    await this.authorization.assertPermission(
+      user,
+      'VIEW_FINANCE',
+      acc.groupId,
+    );
+    return acc;
+  }
+
+  // Loads without a permission check, for use inside operations that do their
+  // own. Requests to read a record must go through findOneForUser().
+  private async findOne(id: number): Promise<FundAccountability> {
     const tenantId = this.tenantContext.requireTenant();
     const acc = await this.accountabilityRepo.findOne({
       where: { id, tenant: { id: tenantId } },
@@ -171,6 +204,11 @@ export class FundAccountabilityService {
   ): Promise<FundAccountability> {
     const tenantId = this.tenantContext.requireTenant();
     const acc = await this.findOne(id);
+    await this.authorization.assertPermission(
+      user,
+      'SUBMIT_ACCOUNTABILITY',
+      acc.groupId,
+    );
 
     if (acc.status !== AccountabilityStatus.DRAFT) {
       throw new BadRequestException(
@@ -238,6 +276,11 @@ export class FundAccountabilityService {
   async remove(id: number, user: any): Promise<void> {
     const tenantId = this.tenantContext.requireTenant();
     const acc = await this.findOne(id);
+    await this.authorization.assertPermission(
+      user,
+      'SUBMIT_ACCOUNTABILITY',
+      acc.groupId,
+    );
 
     if (acc.status !== AccountabilityStatus.DRAFT) {
       throw new BadRequestException(
@@ -264,6 +307,14 @@ export class FundAccountabilityService {
     user: any,
   ): Promise<AccountabilityLineItem> {
     const tenantId = this.tenantContext.requireTenant();
+
+    // Checked before the transaction so no row lock is held meanwhile
+    const target = await this.findOne(id);
+    await this.authorization.assertPermission(
+      user,
+      'SUBMIT_ACCOUNTABILITY',
+      target.groupId,
+    );
 
     return this.connection.transaction(async (manager) => {
       // Lock without relations — PostgreSQL rejects FOR UPDATE with LEFT JOIN
@@ -308,6 +359,14 @@ export class FundAccountabilityService {
   ): Promise<void> {
     const tenantId = this.tenantContext.requireTenant();
 
+    // Checked before the transaction so no row lock is held meanwhile
+    const target = await this.findOne(accountabilityId);
+    await this.authorization.assertPermission(
+      user,
+      'SUBMIT_ACCOUNTABILITY',
+      target.groupId,
+    );
+
     await this.connection.transaction(async (manager) => {
       // Lock without relations — PostgreSQL rejects FOR UPDATE with LEFT JOIN
       const acc = await manager.findOne(FundAccountability, {
@@ -340,6 +399,13 @@ export class FundAccountabilityService {
     });
   }
 
+  async getClosingBalance(id: number, user: any) {
+    await this.findOneForUser(id, user);
+    return this.computeClosingBalance(id);
+  }
+
+  // No permission check: also used by close(). Requests go through
+  // getClosingBalance().
   async computeClosingBalance(id: number): Promise<{
     amountReceived: number;
     additionalFundsReceived: number;
@@ -380,6 +446,11 @@ export class FundAccountabilityService {
 
     // Pre-flight check outside the lock (fast path for bad status)
     const acc = await this.findOne(id);
+    await this.authorization.assertPermission(
+      user,
+      'SUBMIT_ACCOUNTABILITY',
+      acc.groupId,
+    );
     if (acc.status !== AccountabilityStatus.DRAFT) {
       throw new BadRequestException(
         'Only DRAFT accountabilities can be submitted.',
@@ -429,6 +500,11 @@ export class FundAccountabilityService {
   ): Promise<FundAccountability> {
     const tenantId = this.tenantContext.requireTenant();
     const acc = await this.findOne(id);
+    await this.authorization.assertPermission(
+      user,
+      'REVIEW_ACCOUNTABILITY',
+      acc.groupId,
+    );
 
     if (acc.status !== AccountabilityStatus.SUBMITTED) {
       throw new BadRequestException(
@@ -464,6 +540,11 @@ export class FundAccountabilityService {
   ): Promise<FundAccountability> {
     const tenantId = this.tenantContext.requireTenant();
     const acc = await this.findOne(id);
+    await this.authorization.assertPermission(
+      user,
+      'APPROVE_ACCOUNTABILITY',
+      acc.groupId,
+    );
 
     if (acc.status !== AccountabilityStatus.SUBMITTED) {
       throw new BadRequestException(
@@ -500,6 +581,11 @@ export class FundAccountabilityService {
   ): Promise<FundAccountability> {
     const tenantId = this.tenantContext.requireTenant();
     const acc = await this.findOne(id);
+    await this.authorization.assertPermission(
+      user,
+      'REVIEW_ACCOUNTABILITY',
+      acc.groupId,
+    );
 
     if (acc.requisition?.status === RequisitionStatus.CLOSED) {
       throw new BadRequestException(
@@ -529,6 +615,11 @@ export class FundAccountabilityService {
   ): Promise<FundAccountability> {
     const tenantId = this.tenantContext.requireTenant();
     const acc = await this.findOne(id);
+    await this.authorization.assertPermission(
+      user,
+      'REVIEW_ACCOUNTABILITY',
+      acc.groupId,
+    );
 
     if (acc.requisition?.status === RequisitionStatus.CLOSED) {
       throw new BadRequestException(
@@ -562,6 +653,11 @@ export class FundAccountabilityService {
 
     // Pre-flight: fast path for bad status before acquiring locks.
     const acc = await this.findOne(id);
+    await this.authorization.assertPermission(
+      user,
+      'APPROVE_ACCOUNTABILITY',
+      acc.groupId,
+    );
     if (acc.status !== AccountabilityStatus.APPROVED) {
       throw new BadRequestException(
         'Only APPROVED accountabilities can be closed.',
@@ -621,8 +717,9 @@ export class FundAccountabilityService {
     return this.findOne(id);
   }
 
-  async getHistory(id: number) {
+  async getHistory(id: number, user: any) {
     const tenantId = this.tenantContext.requireTenant();
+    await this.findOneForUser(id, user);
     return this.makerChecker.getHistory(
       tenantId,
       MakerCheckerEntityType.ACCOUNTABILITY,

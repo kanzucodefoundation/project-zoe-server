@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { Connection } from 'typeorm';
 import { BudgetService } from './budget.service';
 import { Budget } from './entities/budget.entity';
@@ -37,6 +37,8 @@ function makeBudget(
 describe('BudgetService', () => {
   let service: BudgetService;
   let mockBudgetRepo: any;
+  let mockAuthorization: any;
+  let mockMakerChecker: any;
 
   beforeEach(async () => {
     mockBudgetRepo = {
@@ -45,7 +47,19 @@ describe('BudgetService', () => {
       save: jest.fn((entity: any) =>
         Promise.resolve({ ...entity, id: BUDGET_ID }),
       ),
+      remove: jest.fn().mockResolvedValue(undefined),
       createQueryBuilder: jest.fn(),
+    };
+    mockAuthorization = {
+      assertPermission: jest.fn().mockResolvedValue(undefined),
+      getGroupIdsByPermission: jest.fn().mockResolvedValue([GROUP_ID]),
+      hasPermission: jest.fn().mockResolvedValue(true),
+      getEffectivePermissions: jest.fn().mockResolvedValue([]),
+    };
+    mockMakerChecker = {
+      recordAction: jest.fn().mockResolvedValue({}),
+      assertCanAdvance: jest.fn().mockResolvedValue(undefined),
+      getHistory: jest.fn().mockResolvedValue([]),
     };
 
     const mockConnection: Partial<Connection> = {
@@ -78,19 +92,11 @@ describe('BudgetService', () => {
         },
         {
           provide: MakerCheckerService,
-          useValue: {
-            recordAction: jest.fn().mockResolvedValue({}),
-            assertCanAdvance: jest.fn().mockResolvedValue(undefined),
-          },
+          useValue: mockMakerChecker,
         },
         {
           provide: AuthorizationService,
-          useValue: {
-            assertPermission: jest.fn().mockResolvedValue(undefined),
-            getGroupIdsByPermission: jest.fn().mockResolvedValue([GROUP_ID]),
-            hasPermission: jest.fn().mockResolvedValue(true),
-            getEffectivePermissions: jest.fn().mockResolvedValue([]),
-          },
+          useValue: mockAuthorization,
         },
       ],
     }).compile();
@@ -192,5 +198,86 @@ describe('BudgetService', () => {
         BadRequestException,
       );
     });
+  });
+
+  // ─── location permission checks ──────────────────────────────────────────
+
+  describe('location permission checks', () => {
+    const cases: Array<[string, string, BudgetStatus, () => Promise<any>]> = [
+      [
+        'findOneDisplay',
+        'VIEW_BUDGET',
+        BudgetStatus.DRAFT,
+        () => service.findOneDisplay(BUDGET_ID, mockUser),
+      ],
+      [
+        'computeSummary',
+        'VIEW_BUDGET',
+        BudgetStatus.DRAFT,
+        () => service.computeSummary(BUDGET_ID, mockUser),
+      ],
+      [
+        'getHistory',
+        'VIEW_BUDGET',
+        BudgetStatus.DRAFT,
+        () => service.getHistory(BUDGET_ID, mockUser),
+      ],
+      [
+        'remove',
+        'EDIT_BUDGET',
+        BudgetStatus.DRAFT,
+        () => service.remove(BUDGET_ID, mockUser),
+      ],
+      [
+        'reject',
+        'REVIEW_BUDGET',
+        BudgetStatus.SUBMITTED,
+        () => service.reject(BUDGET_ID, mockUser),
+      ],
+      [
+        'returnForRevision',
+        'REVIEW_BUDGET',
+        BudgetStatus.SUBMITTED,
+        () => service.returnForRevision(BUDGET_ID, mockUser),
+      ],
+      [
+        'close',
+        'APPROVE_BUDGET',
+        BudgetStatus.APPROVED,
+        () => service.close(BUDGET_ID, mockUser),
+      ],
+    ];
+
+    it.each(cases)(
+      '%s requires %s on the budget location',
+      async (_name, permission, status, call) => {
+        mockBudgetRepo.findOne.mockResolvedValue(makeBudget(status));
+
+        await call();
+
+        expect(mockAuthorization.assertPermission).toHaveBeenCalledWith(
+          mockUser,
+          permission,
+          GROUP_ID,
+        );
+      },
+    );
+
+    it.each(cases)(
+      '%s is refused without %s and has no side effects',
+      async (_name, _permission, status, call) => {
+        mockBudgetRepo.findOne.mockResolvedValue(makeBudget(status));
+        mockAuthorization.assertPermission.mockRejectedValue(
+          new ForbiddenException(),
+        );
+
+        await expect(call()).rejects.toThrow(ForbiddenException);
+
+        expect(mockBudgetRepo.save).not.toHaveBeenCalled();
+        expect(mockBudgetRepo.remove).not.toHaveBeenCalled();
+        expect(mockMakerChecker.recordAction).not.toHaveBeenCalled();
+        expect(mockMakerChecker.getHistory).not.toHaveBeenCalled();
+      },
+    );
   });
 });

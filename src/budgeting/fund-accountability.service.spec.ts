@@ -2,9 +2,10 @@ import { Test, TestingModule } from '@nestjs/testing';
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
-import { Connection } from 'typeorm';
+import { Connection, In } from 'typeorm';
 import { FundAccountabilityService } from './fund-accountability.service';
 import { FundAccountability } from './entities/fund-accountability.entity';
 import { AccountabilityLineItem } from './entities/accountability-line-item.entity';
@@ -13,6 +14,7 @@ import { RequisitionLineItem } from './entities/requisition-line-item.entity';
 import { AccountabilityStatus } from './enums/accountability.enum';
 import { RequisitionStatus } from './enums/requisition.enum';
 import { TenantContext } from '../shared/tenant/tenant-context';
+import { AuthorizationService } from '../authorization/authorization.service';
 import { AuditLogService } from '../audit/audit.service';
 import { MakerCheckerService } from '../maker-checker/maker-checker.service';
 
@@ -80,7 +82,20 @@ describe('FundAccountabilityService', () => {
   let mockLineItemRepo: any;
   let mockRequisitionRepo: any;
 
+  let mockAuthorization: any;
+  let mockMakerChecker: any;
+
   beforeEach(async () => {
+    mockAuthorization = {
+      assertPermission: jest.fn().mockResolvedValue(undefined),
+      getGroupIdsByPermission: jest.fn().mockResolvedValue([GROUP_ID]),
+    };
+    mockMakerChecker = {
+      recordAction: jest.fn().mockResolvedValue({}),
+      assertCanAdvance: jest.fn().mockResolvedValue(undefined),
+      getHistory: jest.fn().mockResolvedValue([]),
+    };
+
     mockAccountabilityRepo = {
       findOne: jest.fn(),
       find: jest.fn().mockResolvedValue([]),
@@ -159,12 +174,9 @@ describe('FundAccountabilityService', () => {
         },
         {
           provide: MakerCheckerService,
-          useValue: {
-            recordAction: jest.fn().mockResolvedValue({}),
-            assertCanAdvance: jest.fn().mockResolvedValue(undefined),
-            getHistory: jest.fn().mockResolvedValue([]),
-          },
+          useValue: mockMakerChecker,
         },
+        { provide: AuthorizationService, useValue: mockAuthorization },
       ],
     }).compile();
 
@@ -534,6 +546,187 @@ describe('FundAccountabilityService', () => {
       expect(
         andWhereCalls.every((s) => !s.includes('beforeRequisitionId')),
       ).toBe(true);
+    });
+  });
+
+  // ─── location visibility ────────────────────────────────────────────────
+
+  describe('findAll() location scoping', () => {
+    it('only queries locations where the user has VIEW_FINANCE', async () => {
+      mockAuthorization.getGroupIdsByPermission.mockResolvedValue([10, 11]);
+
+      await service.findAll({}, mockUser);
+
+      expect(mockAuthorization.getGroupIdsByPermission).toHaveBeenCalledWith(
+        mockUser,
+        'VIEW_FINANCE',
+      );
+      const { where } = mockAccountabilityRepo.find.mock.calls[0][0];
+      expect(where.groupId).toEqual(In([10, 11]));
+      expect(where.tenant).toEqual({ id: TENANT_ID });
+    });
+
+    it('narrows to the requested location when it is visible', async () => {
+      mockAuthorization.getGroupIdsByPermission.mockResolvedValue([10, 11]);
+
+      await service.findAll({ groupId: 11 }, mockUser);
+
+      const { where } = mockAccountabilityRepo.find.mock.calls[0][0];
+      expect(where.groupId).toEqual(In([11]));
+    });
+
+    it('returns nothing for a location the user cannot see', async () => {
+      const result = await service.findAll({ groupId: 999 }, mockUser);
+
+      expect(result).toEqual([]);
+      expect(mockAccountabilityRepo.find).not.toHaveBeenCalled();
+    });
+
+    it('returns nothing when the user has no finance role', async () => {
+      mockAuthorization.getGroupIdsByPermission.mockResolvedValue([]);
+
+      expect(await service.findAll({}, mockUser)).toEqual([]);
+      expect(mockAccountabilityRepo.find).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('location permission checks', () => {
+    const cases: Array<[string, string, any, () => Promise<any>]> = [
+      [
+        'create',
+        'SUBMIT_ACCOUNTABILITY',
+        null,
+        () => service.create({ requisitionId: REQ_ID }, mockUser),
+      ],
+      [
+        'findOneForUser',
+        'VIEW_FINANCE',
+        AccountabilityStatus.DRAFT,
+        () => service.findOneForUser(ACC_ID, mockUser),
+      ],
+      [
+        'getHistory',
+        'VIEW_FINANCE',
+        AccountabilityStatus.DRAFT,
+        () => service.getHistory(ACC_ID, mockUser),
+      ],
+      [
+        'getClosingBalance',
+        'VIEW_FINANCE',
+        AccountabilityStatus.DRAFT,
+        () => service.getClosingBalance(ACC_ID, mockUser),
+      ],
+      [
+        'update',
+        'SUBMIT_ACCOUNTABILITY',
+        AccountabilityStatus.DRAFT,
+        () => service.update(ACC_ID, { amountReceived: 1 }, mockUser),
+      ],
+      [
+        'remove',
+        'SUBMIT_ACCOUNTABILITY',
+        AccountabilityStatus.DRAFT,
+        () => service.remove(ACC_ID, mockUser),
+      ],
+      [
+        'addUnplannedLineItem',
+        'SUBMIT_ACCOUNTABILITY',
+        AccountabilityStatus.DRAFT,
+        () =>
+          service.addUnplannedLineItem(
+            ACC_ID,
+            { accountCode: 'E1', description: 'x', amountExpended: 1 },
+            mockUser,
+          ),
+      ],
+      [
+        'removeUnplannedLineItem',
+        'SUBMIT_ACCOUNTABILITY',
+        AccountabilityStatus.DRAFT,
+        () => service.removeUnplannedLineItem(ACC_ID, 1, mockUser),
+      ],
+      [
+        'submitForApproval',
+        'SUBMIT_ACCOUNTABILITY',
+        AccountabilityStatus.DRAFT,
+        () => service.submitForApproval(ACC_ID, mockUser),
+      ],
+      [
+        'review',
+        'REVIEW_ACCOUNTABILITY',
+        AccountabilityStatus.SUBMITTED,
+        () => service.review(ACC_ID, mockUser),
+      ],
+      [
+        'approve',
+        'APPROVE_ACCOUNTABILITY',
+        AccountabilityStatus.SUBMITTED,
+        () => service.approve(ACC_ID, mockUser),
+      ],
+      [
+        'reject',
+        'REVIEW_ACCOUNTABILITY',
+        AccountabilityStatus.SUBMITTED,
+        () => service.reject(ACC_ID, mockUser),
+      ],
+      [
+        'returnForRevision',
+        'REVIEW_ACCOUNTABILITY',
+        AccountabilityStatus.SUBMITTED,
+        () => service.returnForRevision(ACC_ID, mockUser),
+      ],
+      [
+        'close',
+        'APPROVE_ACCOUNTABILITY',
+        AccountabilityStatus.APPROVED,
+        () => service.close(ACC_ID, mockUser),
+      ],
+    ];
+
+    it.each(cases)(
+      '%s is refused without %s and has no side effects',
+      async (_name, permission, status, call) => {
+        mockRequisitionRepo.findOne.mockResolvedValue(
+          makeRequisition(RequisitionStatus.DISBURSED),
+        );
+        mockAccountabilityRepo.findOne.mockResolvedValue(
+          makeAccountability({ status, lineItems: [{ id: 1 } as any] }),
+        );
+        mockAuthorization.assertPermission.mockRejectedValue(
+          new ForbiddenException(),
+        );
+
+        await expect(call()).rejects.toThrow(ForbiddenException);
+
+        expect(mockAuthorization.assertPermission).toHaveBeenCalledWith(
+          mockUser,
+          permission,
+          GROUP_ID,
+        );
+        expect(mockAccountabilityRepo.save).not.toHaveBeenCalled();
+        expect(mockAccountabilityRepo.remove).not.toHaveBeenCalled();
+        expect(mockMakerChecker.recordAction).not.toHaveBeenCalled();
+        expect(mockMakerChecker.getHistory).not.toHaveBeenCalled();
+      },
+    );
+
+    it('findOneForUser returns the record when permitted', async () => {
+      const status = undefined;
+      mockRequisitionRepo.findOne.mockResolvedValue(
+        makeRequisition(RequisitionStatus.DISBURSED),
+      );
+      mockAccountabilityRepo.findOne.mockResolvedValue(
+        makeAccountability({ status, lineItems: [{ id: 1 } as any] }),
+      );
+
+      const result = await service.findOneForUser(1, mockUser);
+
+      expect(result.groupId).toBe(GROUP_ID);
+      expect(mockAuthorization.assertPermission).toHaveBeenCalledWith(
+        mockUser,
+        'VIEW_FINANCE',
+        GROUP_ID,
+      );
     });
   });
 });

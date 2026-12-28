@@ -18,6 +18,22 @@ import { UserDto } from '../auth/dto/user.dto';
 import { User } from '../users/entities/user.entity';
 import Group from '../groups/entities/group.entity';
 
+// `user` is limited to what identifies a person: loading the whole relation
+// would return the password hash, as nothing strips it from responses.
+const ASSIGNMENT_WITH_USER_FIELDS = {
+  id: true,
+  tenantId: true,
+  userId: true,
+  roleId: true,
+  groupId: true,
+  assignedById: true,
+  assignedAt: true,
+  revokedById: true,
+  revokedAt: true,
+  role: { id: true, name: true, description: true, permissions: true },
+  user: { id: true, username: true, contactId: true, isActive: true },
+} as const;
+
 @Injectable()
 export class RoleAssignmentsService {
   private readonly assignmentRepo: Repository<RoleAssignment>;
@@ -196,6 +212,7 @@ export class RoleAssignmentsService {
     return this.assignmentRepo.find({
       where: { groupId, tenantId, revokedAt: IsNull() },
       relations: ['role', 'user'],
+      select: ASSIGNMENT_WITH_USER_FIELDS,
     });
   }
 
@@ -204,6 +221,7 @@ export class RoleAssignmentsService {
     const assignment = await this.assignmentRepo.findOne({
       where: { id, tenantId },
       relations: ['role', 'user'],
+      select: ASSIGNMENT_WITH_USER_FIELDS,
     });
     if (!assignment) {
       throw new NotFoundException(`RoleAssignment ${id} not found`);

@@ -15,7 +15,8 @@ import {
 import { BudgetStatus } from './enums/budget.enum';
 import { RequisitionStatus } from './enums/requisition.enum';
 import { AccountabilityStatus } from './enums/accountability.enum';
-import { GroupPermissionsService } from '../groups/services/group-permissions.service';
+import { AuthorizationService } from '../authorization/authorization.service';
+import { GroupTreeService } from '../groups/services/group-tree.service';
 import { TenantContext } from '../shared/tenant/tenant-context';
 import Group from '../groups/entities/group.entity';
 
@@ -50,7 +51,8 @@ describe('FinanceOverviewService', () => {
   let mockAccountabilityRepo: any;
   let mockConfigRepo: any;
   let mockLogRepo: any;
-  let mockGroupPermissions: any;
+  let mockAuthorization: any;
+  let mockGroupTree: any;
   let mockTenantContext: any;
 
   beforeEach(async () => {
@@ -77,9 +79,14 @@ describe('FinanceOverviewService', () => {
       find: jest.fn().mockResolvedValue([]),
     };
 
-    mockGroupPermissions = {
-      hasPermissionForGroup: jest.fn().mockResolvedValue(true),
-      getDescendantGroupIds: jest.fn().mockResolvedValue([]),
+    mockAuthorization = {
+      assertPermission: jest.fn().mockResolvedValue(undefined),
+    };
+    // Mirrors the real service: the result includes the requested groups
+    mockGroupTree = {
+      getGroupAndAllChildren: jest.fn((ids: number[]) =>
+        Promise.resolve([...ids]),
+      ),
     };
 
     mockTenantContext = {
@@ -103,10 +110,8 @@ describe('FinanceOverviewService', () => {
       providers: [
         FinanceOverviewService,
         { provide: 'CONNECTION', useValue: mockConnection },
-        {
-          provide: GroupPermissionsService,
-          useValue: mockGroupPermissions,
-        },
+        { provide: AuthorizationService, useValue: mockAuthorization },
+        { provide: GroupTreeService, useValue: mockGroupTree },
         { provide: TenantContext, useValue: mockTenantContext },
       ],
     }).compile();
@@ -116,14 +121,21 @@ describe('FinanceOverviewService', () => {
 
   describe('getGroupOverview — permission checks', () => {
     it('throws ForbiddenException when user lacks permission', async () => {
-      mockGroupPermissions.hasPermissionForGroup.mockResolvedValue(false);
+      mockAuthorization.assertPermission.mockRejectedValue(
+        new ForbiddenException(),
+      );
       await expect(
         service.getGroupOverview(GROUP_ID, mockUser),
       ).rejects.toThrow(ForbiddenException);
+      expect(mockAuthorization.assertPermission).toHaveBeenCalledWith(
+        mockUser,
+        'VIEW_FINANCE',
+        GROUP_ID,
+      );
+      expect(mockGroupRepo.findOne).not.toHaveBeenCalled();
     });
 
     it('throws NotFoundException when group does not exist', async () => {
-      mockGroupPermissions.hasPermissionForGroup.mockResolvedValue(true);
       mockGroupRepo.findOne.mockResolvedValue(null);
       await expect(
         service.getGroupOverview(GROUP_ID, mockUser),
@@ -181,8 +193,6 @@ describe('FinanceOverviewService', () => {
         }
         return Promise.resolve([]);
       });
-      // No subtree descendants for either child
-      mockGroupPermissions.getDescendantGroupIds.mockResolvedValue([]);
       // Default: child A has a budget so rows are non-zero and the financial-leaf
       // fallback does not trigger (individual tests override as needed)
       mockBudgetRepo.find.mockResolvedValue([
