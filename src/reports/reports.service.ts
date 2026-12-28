@@ -272,6 +272,9 @@ export class ReportsService {
     if (!report) {
       throw new NotFoundException(`Report with ID ${reportId} not found`);
     }
+    if (report.functionName === 'whmSundayService') {
+      this.assertValidServiceDate(submissionDto.data?.date);
+    }
 
     // Retrieve the user
     const submittingUser = await this.userRepository.findOne({
@@ -668,6 +671,28 @@ export class ReportsService {
     }
 
     return response;
+  }
+
+  /**
+   * Reject a Sunday Service date that is neither a Sunday nor Christmas Day,
+   * when a service is held whatever the weekday. A missing date is left alone
+   * because older versions of the form have no date field.
+   */
+  private assertValidServiceDate(date: unknown): void {
+    if (date === undefined || date === null || date === '') return;
+    // Date-only strings parse as UTC, so they must be read in UTC too
+    const serviceDate = new Date(String(date).slice(0, 10));
+    if (Number.isNaN(serviceDate.getTime())) {
+      throw new BadRequestException(`Invalid service date "${date}"`);
+    }
+    const isSunday = serviceDate.getUTCDay() === 0;
+    const isChristmas =
+      serviceDate.getUTCMonth() === 11 && serviceDate.getUTCDate() === 25;
+    if (!isSunday && !isChristmas) {
+      throw new BadRequestException(
+        'The service date must be a Sunday or 25 December',
+      );
+    }
   }
 
   /**

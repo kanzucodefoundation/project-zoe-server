@@ -1223,6 +1223,51 @@ describe('ReportsService', () => {
       expect(savedValues()).toMatchObject({ pga: '170' });
     });
 
+    describe('Sunday Service date', () => {
+      const submit = (date: string, functionName = 'whmSundayService') => {
+        mockRepositories.report.findOne.mockResolvedValue({
+          ...baseReport,
+          functionName,
+        });
+        mockRepositories.reportField.find.mockResolvedValue([
+          { name: 'groupId' },
+          { name: 'date' },
+        ]);
+        return service.submitReport(
+          1,
+          { data: { groupId: '10', date } },
+          mockUser,
+        );
+      };
+
+      it.each([
+        ['a Sunday', '2026-12-27'],
+        ['Christmas Day on a Friday', '2026-12-25'],
+        ['Christmas Day on a Saturday', '2027-12-25'],
+      ])('accepts %s', async (_, date) => {
+        await submit(date);
+        expect(savedValues()).toMatchObject({ date });
+      });
+
+      it.each(['2026-12-24', '2026-12-26', '2026-12-28', '2026-11-25'])(
+        'rejects %s, which is neither a Sunday nor Christmas Day',
+        async (date) => {
+          await expect(submit(date)).rejects.toThrow(
+            'The service date must be a Sunday or 25 December',
+          );
+        },
+      );
+
+      it('rejects a value that is not a date', async () => {
+        await expect(submit('soon')).rejects.toThrow('Invalid service date');
+      });
+
+      it('allows any day on other reports', async () => {
+        await submit('2026-12-24', 'other');
+        expect(savedValues()).toMatchObject({ date: '2026-12-24' });
+      });
+    });
+
     describe('Sunday Service FOB and Region', () => {
       const groups: Record<number, any> = {
         10: { id: 10, name: 'WH Naalya', parentId: 20 },
