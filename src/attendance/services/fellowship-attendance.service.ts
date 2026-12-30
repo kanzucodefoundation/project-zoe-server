@@ -306,7 +306,7 @@ export class FellowshipAttendanceService {
    *
    * Scope: DIRECT fellowship leaders only (the person assigned as Leader of the
    * MC itself). FOB / Zone leaders use report-level aggregation to view members
-   * across their subtree — see GroupPermissionsService.getUserGroupIds.
+   * across their subtree — see ReportsService.getUserAccessibleGroups.
    */
   async getMyMembers(contactId: number) {
     const tenantId = this.tenantContext.requireTenant();

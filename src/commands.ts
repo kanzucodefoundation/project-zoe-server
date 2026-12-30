@@ -16,7 +16,6 @@ import { GroupFinderService } from './crm/group-finder/group-finder.service';
 import { AddressesService } from './crm/addresses.service';
 import { GroupsService } from './groups/services/groups.service';
 import { GroupCategoriesService } from './groups/services/group-categories.service';
-import { GroupPermissionsService } from './groups/services/group-permissions.service';
 
 async function bootstrap() {
   const application = await NestFactory.createApplicationContext(AppModule);
@@ -33,7 +32,6 @@ async function bootstrap() {
       const googleService = application.get(GoogleService);
       const groupFinderService = application.get(GroupFinderService);
       const addressesService = application.get(AddressesService);
-      const groupsPermissionsService = application.get(GroupPermissionsService);
 
       const tenantDto: TenantDto = { name: tenantName };
       await tenantsService.create(
@@ -44,7 +42,6 @@ async function bootstrap() {
         jwtHelperService,
         groupFinderService,
         addressesService,
-        groupsPermissionsService,
       );
       break;
     default:

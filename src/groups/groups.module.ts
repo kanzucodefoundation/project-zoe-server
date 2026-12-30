@@ -16,7 +16,6 @@ import { GoogleService } from '../vendor/google.service';
 import { EventsService } from 'src/events/events.service';
 import { appEntities } from '../config';
 import { AddressesService } from 'src/crm/addresses.service';
-import { GroupPermissionsService } from './services/group-permissions.service';
 import { GroupTreeService } from './services/group-tree.service';
 import { TenantHeaderMiddleware } from 'src/middleware/tenant-header.middleware';
 import { MiddlewareConsumer } from '@nestjs/common';
@@ -41,7 +40,6 @@ import { AuthorizationModule } from '../authorization/authorization.module';
     GoogleService,
     AddressesService,
     EventsService,
-    GroupPermissionsService,
     GroupTreeService,
     GroupImportService,
     AppLogger,
@@ -57,7 +55,6 @@ import { AuthorizationModule } from '../authorization/authorization.module';
   exports: [
     GroupsService,
     GroupCategoriesService,
-    GroupPermissionsService,
     GroupTreeService,
     GroupsMembershipService,
   ],

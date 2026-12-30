@@ -12,7 +12,6 @@ import { roleAdmin } from 'src/auth/constants';
 import { ContactsService } from 'src/crm/contacts.service';
 import { JwtHelperService } from 'src/auth/jwt-helpers.service';
 import { GoogleService } from 'src/vendor/google.service';
-import { GroupPermissionsService } from 'src/groups/services/group-permissions.service';
 import { GroupsMembershipService } from 'src/groups/services/group-membership.service';
 import { GroupRole } from 'src/groups/enums/groupRole';
 import { AppLogger } from 'src/utils/app-logger.service';
@@ -33,7 +32,6 @@ export class SeedService {
     connection: Connection,
     contactsService: ContactsService,
     jwtHelperservice: JwtHelperService,
-    groupsPermissionsService: GroupPermissionsService,
     groupCategoriesService: GroupCategoriesService,
     googleService: GoogleService,
     groupMembershipService: GroupsMembershipService,
@@ -59,7 +57,7 @@ export class SeedService {
       jwtHelperservice,
       groupMembershipService,
       mockTenantContext,
-      groupsPermissionsService,
+      null as any, // authorization - seeding skips permission checks
     );
 
     this.groupsService = new GroupsService(
@@ -188,6 +186,7 @@ export class SeedService {
         permissions: [
           'VIEW_GROUP',
           'VIEW_CHILD_GROUPS',
+          'MANAGE_MEMBERS',
           'VIEW_FELLOWSHIP_REPORTS',
           'VIEW_LOCATION_REPORTS',
           'VIEW_FINANCE',
@@ -204,6 +203,7 @@ export class SeedService {
         permissions: [
           'VIEW_GROUP',
           'VIEW_CHILD_GROUPS',
+          'MANAGE_MEMBERS',
           'VIEW_FELLOWSHIP_REPORTS',
           'VIEW_LOCATION_REPORTS',
           'VIEW_FINANCE',
@@ -251,6 +251,8 @@ export class SeedService {
           'MANAGE_CHART_OF_ACCOUNTS',
           'VIEW_GROUP',
           'VIEW_CHILD_GROUPS',
+          'MANAGE_GROUP',
+          'MANAGE_MEMBERS',
           'VIEW_FELLOWSHIP_REPORTS',
           'VIEW_LOCATION_REPORTS',
           'VIEW_FINANCE_REPORTS',

@@ -1,7 +1,6 @@
 import {
   Body,
   Controller,
-  ForbiddenException,
   Get,
   Post,
   Query,
@@ -19,7 +18,7 @@ import {
 import { AuditLogService } from '../audit/audit.service';
 import { AuditAction } from '../audit/entities/audit-log.entity';
 import { TenantContext } from '../shared/tenant/tenant-context';
-import { GroupPermissionsService } from '../groups/services/group-permissions.service';
+import { AuthorizationService } from '../authorization/authorization.service';
 
 @UseInterceptors(SentryInterceptor, TenantContextInterceptor)
 @ApiTags('Maker-Checker')
@@ -29,7 +28,7 @@ export class MakerCheckerController {
     private readonly service: MakerCheckerService,
     private readonly auditLog: AuditLogService,
     private readonly tenantContext: TenantContext,
-    private readonly groupPermissions: GroupPermissionsService,
+    private readonly authorization: AuthorizationService,
   ) {}
 
   @Get('config')
@@ -47,15 +46,11 @@ export class MakerCheckerController {
     const user = req.user;
     const userName = user?.name ?? user?.username ?? 'system';
 
-    const hasPermission = await this.groupPermissions.hasPermissionForGroup(
+    await this.authorization.assertPermission(
       user,
+      'MANAGE_GROUP',
       dto.groupId,
     );
-    if (!hasPermission) {
-      throw new ForbiddenException(
-        'You do not have permission to configure the approval workflow for this group.',
-      );
-    }
 
     const existing = await this.service.getConfig(
       tenantId,

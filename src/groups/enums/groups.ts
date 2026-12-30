@@ -32,12 +32,12 @@ export enum GroupCategoryNames {
  *
  * ## Hierarchy and permissions
  * All four types participate in the same parent/child tree (Group.parentId).
- * A leader of a STRUCTURE group (e.g. a FOB leader) automatically inherits
- * edit permissions over every group in their subtree — this is enforced by
- * GroupPermissionsService.hasPermissionForGroup via ancestor traversal.
+ * A role assigned at a STRUCTURE group (e.g. FOB Leader) grants that role's
+ * permissions over every group in its subtree — this is enforced by
+ * AuthorizationService. Leading a group does not grant permissions by itself.
  *
- * Report and attendance visibility for higher-level leaders is handled by
- * GroupPermissionsService.getUserGroupIds, which expands a leader's direct
+ * Report visibility for higher-level leaders is handled by
+ * ReportsService.getUserAccessibleGroups, which expands a leader's direct
  * groups to all descendants before access checks are applied.
  *
  * ## Endpoint scope boundaries

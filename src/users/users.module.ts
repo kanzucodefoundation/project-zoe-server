@@ -14,6 +14,7 @@ import { RolesController } from './roles.controller';
 import { JwtHelperService } from 'src/auth/jwt-helpers.service';
 import { TenantsModule } from 'src/tenants/tenants.module';
 import { GroupsModule } from 'src/groups/groups.module';
+import { AuthorizationModule } from 'src/authorization/authorization.module';
 import { TenantContextInterceptor } from 'src/interceptors/tenant-context.interceptor';
 import { UserApiKeyService } from './user-api-key.service';
 
@@ -23,6 +24,7 @@ import { UserApiKeyService } from './user-api-key.service';
     TypeOrmModule.forFeature([...usersEntities, ...crmEntities]),
     CrmModule,
     GroupsModule,
+    AuthorizationModule,
     JwtModule.register({
       secret: jwtConstants.secret,
       signOptions: { expiresIn: '60m' },

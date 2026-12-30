@@ -1,10 +1,4 @@
-import {
-  HttpException,
-  Injectable,
-  Inject,
-  Logger,
-  ForbiddenException,
-} from '@nestjs/common';
+import { HttpException, Injectable, Inject, Logger } from '@nestjs/common';
 import { In, Repository, Connection, ILike } from 'typeorm';
 import { User } from './entities/user.entity';
 import Email from 'src/crm/entities/email.entity';
@@ -30,7 +24,7 @@ import { GroupRole } from '../groups/enums/groupRole';
 import { TenantContext } from '../shared/tenant/tenant-context';
 import { Tenant } from '../tenants/entities/tenant.entity';
 import GroupMembership from '../groups/entities/groupMembership.entity';
-import { GroupPermissionsService } from '../groups/services/group-permissions.service';
+import { AuthorizationService } from '../authorization/authorization.service';
 import { GroupRepository } from '../shared/repository/group.repository';
 
 @Injectable()
@@ -54,7 +48,7 @@ export class UsersService {
     private readonly jwtHelperService: JwtHelperService,
     private readonly groupsMembershipService: GroupsMembershipService,
     private readonly tenantContext: TenantContext,
-    private readonly groupsPermissionsService: GroupPermissionsService,
+    private readonly authorization: AuthorizationService,
   ) {
     this.repository = connection.getRepository(User);
     this.emailRepository = connection.getRepository(Email);
@@ -396,18 +390,12 @@ export class UsersService {
 
   /**
    * Lists the users belonging to a group (plus, if the group sits beneath a
-   * FOB, that FOB's leaders). Requires the caller to have permission for the
+   * FOB, that FOB's leaders). Requires MANAGE_MEMBERS on the
    * target group — this returns member usernames/emails/roles, so it must
    * not be reachable by an arbitrary authenticated tenant user.
    */
   async findUsersInGroup(groupId: number, user: any): Promise<UserListDto[]> {
-    const hasAccess = await this.groupsPermissionsService.hasPermissionForGroup(
-      user,
-      groupId,
-    );
-    if (!hasAccess) {
-      throw new ForbiddenException('Access denied to this group');
-    }
+    await this.authorization.assertPermission(user, 'MANAGE_MEMBERS', groupId);
 
     const tenantId = this.tenantContext.requireTenant();
     const fobGroup = await this.findNearestFobAncestor(groupId);

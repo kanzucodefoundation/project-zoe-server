@@ -51,13 +51,12 @@ Location codes are stored in `Group.metaData.code`. Vision targets are stored in
 
 All four types share the same parent/child tree (`Group.parentId`).
 
-**Edit permissions** cascade downward automatically.
-`GroupPermissionsService.hasPermissionForGroup` walks ancestors, so a leader of
-a FOB (structure) can edit every group nested under it without being explicitly
-assigned to each one.
+**Permissions** cascade downward automatically. A `RoleAssignment` at a FOB
+(structure) grants that role's permissions on every group nested under it, via
+`AuthorizationService`. Leading a group grants no permissions by itself (see §7).
 
-**Data visibility** (reports, attendance) is expanded via
-`GroupPermissionsService.getUserGroupIds` → `GroupTreeService.getGroupAndAllChildren`.
+**Report visibility** still comes from group leadership, expanded via
+`ReportsService.getUserAccessibleGroups` → `GroupTreeService.getGroupAndAllChildren`.
 This returns a leader's direct groups plus all descendants, which is then used
 as the access-control set for report queries.
 
@@ -216,8 +215,9 @@ await this.authorization.assertPermission(user, 'APPROVE_BUDGET', budget.groupId
 
 ### Legacy system
 
-`GroupPermissionsService` and the old `Roles`/`UserRoles` entities remain active
-for all modules not yet migrated. Do not remove them. Migrate module by module.
+`GroupPermissionsService` has been removed; use `AuthorizationService`. The old
+`Roles`/`UserRoles` entities remain active: JWTs still carry `roles[]` and
+`permissions[]` from them. Do not remove them until that has its own migration.
 
 ### Starter roles (seeded for all tenants)
 

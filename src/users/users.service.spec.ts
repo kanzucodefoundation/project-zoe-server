@@ -6,7 +6,7 @@ import { ContactsService } from '../crm/contacts.service';
 import { JwtHelperService } from '../auth/jwt-helpers.service';
 import { GroupsMembershipService } from '../groups/services/group-membership.service';
 import { TenantContext } from '../shared/tenant/tenant-context';
-import { GroupPermissionsService } from '../groups/services/group-permissions.service';
+import { AuthorizationService } from '../authorization/authorization.service';
 import { Connection } from 'typeorm';
 import Email from '../crm/entities/email.entity';
 import Roles from './entities/roles.entity';
@@ -29,7 +29,7 @@ describe('UsersService', () => {
   let mockConnection: Partial<Connection>;
   let mockContactsService: Partial<ContactsService>;
   let mockJwtHelperService: Partial<JwtHelperService>;
-  let mockGroupsPermissionsService: { hasPermissionForGroup: jest.Mock };
+  let mockAuthorization: { assertPermission: jest.Mock };
   let mockRepositories: any;
   let mockGroupRepo: any;
   let mockMembershipQb: any;
@@ -119,8 +119,8 @@ describe('UsersService', () => {
       decodeToken: jest.fn(),
     };
 
-    mockGroupsPermissionsService = {
-      hasPermissionForGroup: jest.fn(),
+    mockAuthorization = {
+      assertPermission: jest.fn().mockResolvedValue(undefined),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -147,8 +147,8 @@ describe('UsersService', () => {
           useValue: { requireTenant: jest.fn().mockReturnValue(1) },
         },
         {
-          provide: GroupPermissionsService,
-          useValue: mockGroupsPermissionsService,
+          provide: AuthorizationService,
+          useValue: mockAuthorization,
         },
       ],
     }).compile();
@@ -193,12 +193,17 @@ describe('UsersService', () => {
     const requestingUser = { id: 1 };
 
     it('throws ForbiddenException and never queries memberships when the user lacks permission', async () => {
-      mockGroupsPermissionsService.hasPermissionForGroup.mockResolvedValueOnce(
-        false,
+      mockAuthorization.assertPermission.mockRejectedValueOnce(
+        new ForbiddenException(),
       );
 
       await expect(service.findUsersInGroup(5, requestingUser)).rejects.toThrow(
         ForbiddenException,
+      );
+      expect(mockAuthorization.assertPermission).toHaveBeenCalledWith(
+        requestingUser,
+        'MANAGE_MEMBERS',
+        5,
       );
       expect(
         mockRepositories.membership.createQueryBuilder,
@@ -206,9 +211,6 @@ describe('UsersService', () => {
     });
 
     it('scopes to a single group when no FOB ancestor exists', async () => {
-      mockGroupsPermissionsService.hasPermissionForGroup.mockResolvedValueOnce(
-        true,
-      );
       mockGroupRepo.findOne.mockResolvedValueOnce({
         id: 5,
         parentId: null,
@@ -243,9 +245,6 @@ describe('UsersService', () => {
     });
 
     it('also includes FOB leaders when an ancestor FOB group is found by walking up parentId', async () => {
-      mockGroupsPermissionsService.hasPermissionForGroup.mockResolvedValueOnce(
-        true,
-      );
       mockGroupRepo.findOne
         .mockResolvedValueOnce({
           id: 5,
@@ -282,9 +281,6 @@ describe('UsersService', () => {
     });
 
     it('stops walking up the tree if a parent group is missing', async () => {
-      mockGroupsPermissionsService.hasPermissionForGroup.mockResolvedValueOnce(
-        true,
-      );
       mockGroupRepo.findOne.mockResolvedValueOnce(undefined);
       mockMembershipQb.getMany.mockResolvedValueOnce([]);
 
@@ -296,9 +292,6 @@ describe('UsersService', () => {
     });
 
     it('does not loop forever if the parent chain cycles back on itself', async () => {
-      mockGroupsPermissionsService.hasPermissionForGroup.mockResolvedValueOnce(
-        true,
-      );
       // 5 -> 6 -> 5 ... a corrupt/cyclic parentId chain should not hang.
       mockGroupRepo.findOne
         .mockResolvedValueOnce({
@@ -323,9 +316,6 @@ describe('UsersService', () => {
     });
 
     it('returns an empty array without querying users when the group has no members', async () => {
-      mockGroupsPermissionsService.hasPermissionForGroup.mockResolvedValueOnce(
-        true,
-      );
       mockGroupRepo.findOne.mockResolvedValueOnce({
         id: 9,
         parentId: null,
@@ -340,9 +330,6 @@ describe('UsersService', () => {
     });
 
     it('de-duplicates repeated contact ids from the membership rows', async () => {
-      mockGroupsPermissionsService.hasPermissionForGroup.mockResolvedValueOnce(
-        true,
-      );
       mockGroupRepo.findOne.mockResolvedValueOnce({
         id: 5,
         parentId: null,

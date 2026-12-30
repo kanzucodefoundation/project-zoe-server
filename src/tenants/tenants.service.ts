@@ -12,7 +12,6 @@ import { GoogleService } from 'src/vendor/google.service';
 import { GroupFinderService } from 'src/crm/group-finder/group-finder.service';
 import { AddressesService } from 'src/crm/addresses.service';
 import { GroupCategoriesService } from 'src/groups/services/group-categories.service';
-import { GroupPermissionsService } from 'src/groups/services/group-permissions.service';
 import { GroupsMembershipService } from 'src/groups/services/group-membership.service';
 import { GroupTreeService } from 'src/groups/services/group-tree.service';
 import { AppLogger } from 'src/utils/app-logger.service';
@@ -37,7 +36,6 @@ export class TenantsService {
     jwtHelperService: JwtHelperService,
     groupFinderService: GroupFinderService,
     addressesService: AddressesService,
-    groupsPermissionsService: GroupPermissionsService,
   ): Promise<Tenant> {
     const tenantName = lowerCaseRemoveSpaces(tenantData.name);
 
@@ -93,7 +91,6 @@ export class TenantsService {
       this.connection,
       contactService,
       jwtHelperService,
-      groupsPermissionsService,
       groupCategoriesService,
       googleService,
       groupMembershipService,
