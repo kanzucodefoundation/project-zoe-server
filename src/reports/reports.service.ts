@@ -28,7 +28,7 @@ import { TreeRepository } from 'typeorm';
 import Group from 'src/groups/entities/group.entity';
 import { UsersService } from 'src/users/users.service';
 import { GroupsService } from 'src/groups/services/groups.service';
-import { GroupPermissionsService } from 'src/groups/services/group-permissions.service';
+import { AuthorizationService } from '../authorization/authorization.service';
 import { GroupTreeService } from 'src/groups/services/group-tree.service';
 import { ReportField } from './entities/report.field.entity';
 import { ReportSubmissionData } from './entities/report.submission.data.entity';
@@ -96,7 +96,7 @@ export class ReportsService {
     @Inject('CONNECTION') connection: Connection,
     private readonly usersService: UsersService,
     private readonly groupsService: GroupsService,
-    private readonly groupPermissionsService: GroupPermissionsService,
+    private readonly authorization: AuthorizationService,
     private readonly groupTreeService: GroupTreeService,
     private readonly appLogger: AppLogger,
     private readonly tenantContext: TenantContext,
@@ -1710,10 +1710,10 @@ export class ReportsService {
       return true;
     }
 
-    // hasPermissionForGroup only checks leadership ancestry, not category, so
-    // the target group's category must be re-checked here before allowing the
-    // hierarchical fallback (otherwise an ancestor leader could submit for a
-    // descendant group in the wrong category).
+    // The role-assignment fallback below doesn't look at category, so the
+    // target group's category must be re-checked here first (otherwise a role
+    // assigned on an ancestor could be used to submit for a descendant group
+    // in the wrong category).
     if (categoryId) {
       const targetGroup = await this.treeRepository.findOne({
         where: { id: groupId },
@@ -1724,10 +1724,10 @@ export class ReportsService {
       }
     }
 
-    // Allow users who lead a group higher in the hierarchy (e.g. a FOB or
-    // Zone leader submitting on behalf of a Location/MC nested beneath them).
-    // First confirm the target group is in the required category so a structural
-    // leader cannot be authorized for a group in the wrong category.
+    // Allow users whose role grants report submission on this group or one of
+    // its ancestors (e.g. a Location Pastor submitting on behalf of an MC
+    // nested beneath them). First confirm the target group is in the required
+    // category so the role cannot be used for a group in the wrong category.
     if (categoryId) {
       const targetGroup = await this.treeRepository.findOne({
         where: { id: groupId },
@@ -1738,7 +1738,17 @@ export class ReportsService {
       }
     }
 
-    return this.groupPermissionsService.hasPermissionForGroup(user, groupId);
+    const canSubmitLocation = await this.authorization.hasPermission(
+      user,
+      'SUBMIT_LOCATION_REPORT',
+      groupId,
+    );
+    const canSubmitFellowship = await this.authorization.hasPermission(
+      user,
+      'SUBMIT_FELLOWSHIP_REPORT',
+      groupId,
+    );
+    return canSubmitLocation || canSubmitFellowship;
   }
 
   private async getUserGroupsInCategory(

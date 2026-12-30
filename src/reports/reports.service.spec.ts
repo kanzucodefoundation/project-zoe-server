@@ -3,7 +3,7 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { ReportsService } from './reports.service';
 import { UsersService } from '../users/users.service';
 import { GroupsService } from '../groups/services/groups.service';
-import { GroupPermissionsService } from '../groups/services/group-permissions.service';
+import { AuthorizationService } from '../authorization/authorization.service';
 import { GroupTreeService } from '../groups/services/group-tree.service';
 import { AppLogger } from '../utils/app-logger.service';
 import { TenantContext } from '../shared/tenant/tenant-context';
@@ -30,7 +30,7 @@ describe('ReportsService', () => {
   let mockConnection: Partial<Connection>;
   let mockUsersService: Partial<UsersService>;
   let mockGroupsService: Partial<GroupsService>;
-  let mockGroupPermissionsService: Partial<GroupPermissionsService>;
+  let mockAuthorizationService: Partial<AuthorizationService>;
   let mockGroupTreeService: Partial<GroupTreeService>;
   let mockAppLogger: Partial<AppLogger>;
   let mockTenantContext: Partial<TenantContext>;
@@ -135,11 +135,8 @@ describe('ReportsService', () => {
       getReportAccessibleGroups: jest.fn(),
     };
 
-    mockGroupPermissionsService = {
-      hasPermissionForGroup: jest.fn(),
-      assertPermissionForGroup: jest.fn(),
-      getUserGroupIds: jest.fn(),
-      getUserIsMemberLeaderGroupIds: jest.fn(),
+    mockAuthorizationService = {
+      hasPermission: jest.fn().mockResolvedValue(false),
     };
 
     mockTenantContext = {
@@ -188,8 +185,8 @@ describe('ReportsService', () => {
           useValue: mockGroupsService,
         },
         {
-          provide: GroupPermissionsService,
-          useValue: mockGroupPermissionsService,
+          provide: AuthorizationService,
+          useValue: mockAuthorizationService,
         },
         {
           provide: GroupTreeService,
@@ -524,6 +521,64 @@ describe('ReportsService', () => {
     });
   });
 
+  describe('validateUserGroupPermission', () => {
+    const user = { id: 7, contactId: 3 } as any;
+    const validate = (categoryId?: number): Promise<boolean> =>
+      (service as any).validateUserGroupPermission(user, 10, categoryId);
+    const grant = (...granted: string[]) => {
+      mockAuthorizationService.hasPermission = jest
+        .fn()
+        .mockImplementation((_user, permission) =>
+          Promise.resolve(granted.includes(permission)),
+        );
+    };
+
+    beforeEach(() => {
+      // Not a direct member, so access depends on role assignments.
+      mockRepositories.groupMembership.findOne.mockResolvedValue(null);
+      mockRepositories.groupTree.findOne.mockResolvedValue({
+        id: 10,
+        category: { id: 5 },
+      });
+    });
+
+    it.each(['SUBMIT_LOCATION_REPORT', 'SUBMIT_FELLOWSHIP_REPORT'])(
+      'allows a non-member who holds only %s on the group',
+      async (permission) => {
+        grant(permission);
+
+        await expect(validate(5)).resolves.toBe(true);
+        expect(mockAuthorizationService.hasPermission).toHaveBeenCalledWith(
+          user,
+          permission,
+          10,
+        );
+      },
+    );
+
+    it('denies a non-member who holds neither submit permission', async () => {
+      grant('VIEW_LOCATION_REPORTS', 'VIEW_FELLOWSHIP_REPORTS');
+
+      await expect(validate(5)).resolves.toBe(false);
+    });
+
+    it('denies a group in the wrong category even with both submit permissions', async () => {
+      grant('SUBMIT_LOCATION_REPORT', 'SUBMIT_FELLOWSHIP_REPORT');
+
+      await expect(validate(6)).resolves.toBe(false);
+    });
+
+    it('allows a direct member without checking role assignments', async () => {
+      grant();
+      mockRepositories.groupMembership.findOne.mockResolvedValue({
+        group: { id: 10, category: { id: 5 } },
+      });
+
+      await expect(validate(5)).resolves.toBe(true);
+      expect(mockAuthorizationService.hasPermission).not.toHaveBeenCalled();
+    });
+  });
+
   describe('submitReport - weekly duplicate limit', () => {
     const mockUser = { id: 7, contactId: 3 } as any;
 
@@ -556,7 +611,7 @@ describe('ReportsService', () => {
       mockRepositories.groupMembership.findOne.mockResolvedValue({
         group: { id: 10, category: undefined },
       });
-      mockGroupPermissionsService.hasPermissionForGroup = jest
+      mockAuthorizationService.hasPermission = jest
         .fn()
         .mockResolvedValue(true);
     });
@@ -935,7 +990,7 @@ describe('ReportsService', () => {
       mockRepositories.groupMembership.findOne.mockResolvedValue({
         group: { id: 10, category: undefined },
       });
-      mockGroupPermissionsService.hasPermissionForGroup = jest
+      mockAuthorizationService.hasPermission = jest
         .fn()
         .mockResolvedValue(true);
       mockRepositories.reportSubmission.findOne.mockResolvedValue(null);
@@ -1097,7 +1152,7 @@ describe('ReportsService', () => {
       mockRepositories.groupMembership.findOne.mockResolvedValue({
         group: { id: 10, category: undefined },
       });
-      mockGroupPermissionsService.hasPermissionForGroup = jest
+      mockAuthorizationService.hasPermission = jest
         .fn()
         .mockResolvedValue(true);
       mockRepositories.groupTree.findOne.mockResolvedValue(mockTargetGroup);

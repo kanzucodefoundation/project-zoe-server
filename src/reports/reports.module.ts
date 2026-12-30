@@ -10,6 +10,7 @@ import { GroupPermissionsService } from 'src/groups/services/group-permissions.s
 import { GroupTreeService } from 'src/groups/services/group-tree.service';
 import { AppLogger } from 'src/utils/app-logger.service';
 import { AttendanceModule } from 'src/attendance/attendance.module';
+import { AuthorizationModule } from '../authorization/authorization.module';
 import { NotificationsModule } from 'src/notifications/notifications.module';
 
 @Module({
@@ -19,6 +20,7 @@ import { NotificationsModule } from 'src/notifications/notifications.module';
     HttpModule,
     TypeOrmModule.forFeature([...appEntities]),
     AttendanceModule,
+    AuthorizationModule,
   ],
   controllers: [ReportsController],
   providers: [
