@@ -64,7 +64,7 @@ export class SeedService {
 
     this.groupsService = new GroupsService(
       connection,
-      groupsPermissionsService,
+      null as any, // authorization - seeding skips permission checks
       googleService,
       new AppLogger(),
       mockTenantContext,

@@ -26,7 +26,7 @@ import GroupMembership from '../entities/groupMembership.entity';
 import { GroupRole } from '../enums/groupRole';
 import { hasValue } from '../../utils/validation';
 import { endOfMonth, startOfMonth } from 'date-fns';
-import { GroupPermissionsService } from './group-permissions.service';
+import { AuthorizationService } from '../../authorization/authorization.service';
 import GroupCategory from '../entities/groupCategory.entity';
 import { AppLogger, ContextLogger } from 'src/utils/app-logger.service';
 import { TenantContext } from 'src/shared/tenant/tenant-context';
@@ -58,7 +58,7 @@ export class GroupsService {
 
   constructor(
     @InjectDataSource() dataSource: DataSource,
-    private groupsPermissionsService: GroupPermissionsService,
+    private readonly authorization: AuthorizationService,
     private googleService: GoogleService,
     private appLogger: AppLogger,
     private tenantContext: TenantContext,
@@ -98,13 +98,12 @@ export class GroupsService {
       );
     }
 
-    // Groups the user leads (directly or via an ancestor) or, for admins,
-    // null meaning unrestricted. Mirrors GroupPermissionsService.hasPermissionForGroup.
-    const accessibleGroupIds =
-      await this.groupsPermissionsService.getAccessibleGroupIds(user);
-    if (accessibleGroupIds !== null && accessibleGroupIds.length === 0) {
-      return [];
-    }
+    // Every group where the user holds VIEW_GROUP, directly or via an ancestor.
+    const accessibleGroupIds = await this.authorization.getGroupIdsByPermission(
+      user,
+      'VIEW_GROUP',
+    );
+    if (accessibleGroupIds.length === 0) return [];
 
     if (req.purpose) {
       return this.findGroupsByPurpose(
@@ -114,22 +113,18 @@ export class GroupsService {
       );
     }
 
-    const safeAccessibleGroupIds = this.getSafeInValues(accessibleGroupIds);
-
     // If parentId is provided, filter by parent (for drill-down navigation)
     if (req.parentId !== undefined) {
       if (req.parentId === 'null' || req.parentId === '') {
         // Return root groups (no parent)
         return this.repository.find({
-          where: safeAccessibleGroupIds
-            ? [
-                { id: In(safeAccessibleGroupIds), parentId: IsNull() },
-                {
-                  id: In(safeAccessibleGroupIds),
-                  parentId: Not(In(safeAccessibleGroupIds)),
-                },
-              ]
-            : { parentId: IsNull() },
+          where: [
+            { id: In(accessibleGroupIds), parentId: IsNull() },
+            {
+              id: In(accessibleGroupIds),
+              parentId: Not(In(accessibleGroupIds)),
+            },
+          ],
           relations: { category: true, parent: true },
           order: { name: 'ASC' },
         });
@@ -141,9 +136,7 @@ export class GroupsService {
         return this.repository.find({
           where: {
             parentId: parentIdNum,
-            ...(safeAccessibleGroupIds
-              ? { id: In(safeAccessibleGroupIds) }
-              : {}),
+            id: In(accessibleGroupIds),
           },
           relations: { category: true, parent: true },
           order: { name: 'ASC' },
@@ -158,10 +151,9 @@ export class GroupsService {
 
   private async findGroupsByPurpose(
     purpose: GroupCategoryPurpose,
-    parentId?: string,
-    accessibleGroupIds?: number[] | null,
+    parentId: string | undefined,
+    accessibleGroupIds: number[],
   ): Promise<Group[]> {
-    const safeAccessibleGroupIds = this.getSafeInValues(accessibleGroupIds);
     const query = this.repository
       .createQueryBuilder('group')
       .leftJoinAndSelect('group.category', 'category')
@@ -170,20 +162,13 @@ export class GroupsService {
 
     if (parentId !== undefined) {
       if (parentId === 'null' || parentId === '') {
-        if (accessibleGroupIds) {
-          // Treat as a root any accessible group whose parent isn't also
-          // accessible (mirrors buildGroupTree's visible-root logic), not
-          // just physical roots with no parent at all.
-          query.andWhere(
-            '(group.parentId IS NULL OR group.parentId NOT IN (:...rootParentIds))',
-            {
-              rootParentIds:
-                accessibleGroupIds.length > 0 ? accessibleGroupIds : [-1],
-            },
-          );
-        } else {
-          query.andWhere('group.parentId IS NULL');
-        }
+        // Treat as a root any accessible group whose parent isn't also
+        // accessible (mirrors buildGroupTree's visible-root logic), not
+        // just physical roots with no parent at all.
+        query.andWhere(
+          '(group.parentId IS NULL OR group.parentId NOT IN (:...rootParentIds))',
+          { rootParentIds: accessibleGroupIds },
+        );
       } else {
         const parentIdNum = parseInt(parentId, 10);
         if (!isNaN(parentIdNum)) {
@@ -194,11 +179,9 @@ export class GroupsService {
       }
     }
 
-    if (safeAccessibleGroupIds) {
-      query.andWhere('group.id IN (:...accessibleGroupIds)', {
-        accessibleGroupIds: safeAccessibleGroupIds,
-      });
-    }
+    query.andWhere('group.id IN (:...accessibleGroupIds)', {
+      accessibleGroupIds,
+    });
 
     return query.orderBy('group.name', 'ASC').getMany();
   }
@@ -208,33 +191,93 @@ export class GroupsService {
     parentId: string | undefined,
     contactId: number,
   ): Promise<Group[]> {
-    const locationGroupId =
-      await this.groupsPermissionsService.getContactLocationGroupId(contactId);
+    const locationGroupId = await this.getContactLocationGroupId(contactId);
     if (locationGroupId === null) {
       return [];
     }
 
-    const descendantIds =
-      await this.groupsPermissionsService.getDescendantGroupIds([
-        locationGroupId,
-      ]);
-    const scopedGroupIds = [locationGroupId, ...descendantIds];
+    const scopedGroupIds = await this.getGroupAndDescendantIds(locationGroupId);
 
     return this.findGroupsByPurpose(purpose, parentId, scopedGroupIds);
   }
 
-  private async buildGroupTree(
-    accessibleGroupIds?: number[] | null,
-  ): Promise<any[]> {
-    const safeAccessibleGroupIds = this.getSafeInValues(accessibleGroupIds);
+  // Resolves the LOCATION-purpose group a contact belongs to. A direct
+  // membership in a LOCATION-purpose group always wins; only when the
+  // contact has no such direct membership do we fall back to walking up
+  // from their other memberships (e.g. a fellowship) to find a LOCATION
+  // ancestor. Without this priority, a contact who is, say, a fellowship
+  // leader at one location but also a plain member of a *different* home
+  // location would non-deterministically resolve to whichever membership
+  // row happened to be scanned first.
+  private async getContactLocationGroupId(
+    contactId: number,
+  ): Promise<number | null> {
+    const memberships = await this.membershipRepository.find({
+      where: { contactId, isActive: true },
+      relations: { group: { category: true } },
+      order: { groupId: 'ASC' },
+    });
 
-    // Fetch all groups flat
+    const directLocation = memberships.find(
+      (m) => m.group?.category?.purpose === GroupCategoryPurpose.LOCATION,
+    );
+    if (directLocation) {
+      return directLocation.groupId;
+    }
+
+    for (const { groupId } of memberships) {
+      const locationId = await this.findLocationAncestor(groupId);
+      if (locationId !== null) {
+        return locationId;
+      }
+    }
+    return null;
+  }
+
+  private async findLocationAncestor(groupId: number): Promise<number | null> {
+    let currentId: number | null = groupId;
+    const visited = new Set<number>();
+    while (currentId !== null && !visited.has(currentId)) {
+      visited.add(currentId);
+      const group = await this.tenantAwareGroupRepository.findOne({
+        where: { id: currentId },
+        relations: { category: true },
+      });
+      if (!group) {
+        return null;
+      }
+      if (group.category?.purpose === GroupCategoryPurpose.LOCATION) {
+        return group.id;
+      }
+      currentId = group.parentId ? Number(group.parentId) : null;
+    }
+    return null;
+  }
+
+  private async getGroupAndDescendantIds(
+    rootGroupId: number,
+  ): Promise<number[]> {
+    const visited = new Set<number>([rootGroupId]);
+    let currentLevelIds = [rootGroupId];
+    while (currentLevelIds.length > 0) {
+      const children = await this.tenantAwareGroupRepository.find({
+        where: { parentId: In(currentLevelIds) },
+        select: ['id'],
+      });
+      currentLevelIds = children
+        .map((child) => child.id)
+        .filter((id) => !visited.has(id));
+      currentLevelIds.forEach((id) => visited.add(id));
+    }
+    return Array.from(visited);
+  }
+
+  private async buildGroupTree(accessibleGroupIds: number[]): Promise<any[]> {
+    // Fetch all accessible groups flat
     const allGroups = await this.repository.find({
       relations: { category: true },
       order: { name: 'ASC' },
-      ...(safeAccessibleGroupIds
-        ? { where: { id: In(safeAccessibleGroupIds) } }
-        : {}),
+      where: { id: In(accessibleGroupIds) },
     });
 
     // Build a map for quick lookup
@@ -279,8 +322,10 @@ export class GroupsService {
     user?: any,
   ): Promise<any> {
     // Get user's accessible groups
-    const userGroupIds =
-      await this.groupsPermissionsService.getUserGroupIds(user);
+    const userGroupIds = await this.authorization.getGroupIdsByPermission(
+      user,
+      'VIEW_CHILD_GROUPS',
+    );
 
     // Build where clause
     const where: any = { parentId: parentId === null ? IsNull() : parentId };
@@ -424,8 +469,10 @@ export class GroupsService {
     const findOps: Record<string, any> = {};
 
     if (hasValue(user)) {
-      const groupIds =
-        await this.groupsPermissionsService.getUserGroupIds(user);
+      const groupIds = await this.authorization.getGroupIdsByPermission(
+        user,
+        'VIEW_GROUP',
+      );
       if (groupIds.length > 0) {
         findOps.id = In(groupIds);
       } else {
@@ -515,9 +562,10 @@ export class GroupsService {
           resourceId: data.parentId,
           resource: 'parent_group',
         });
-        await this.groupsPermissionsService.assertPermissionForGroup(
+        await this.authorization.assertPermission(
           user,
-          data.parentId as number,
+          'MANAGE_GROUP',
+          Number(data.parentId),
         );
       }
 
@@ -609,7 +657,9 @@ export class GroupsService {
       return null;
     }
 
-    await this.groupsPermissionsService.assertPermissionForGroup(user, id);
+    // data.id rather than id: CSV imports pass the group ID as a string, which
+    // would never match the numeric IDs AuthorizationService compares against.
+    await this.authorization.assertPermission(user, 'VIEW_GROUP', data.id);
 
     this.logger.business('log', 'Group found successfully', {
       operation: 'findGroup',
@@ -697,8 +747,11 @@ export class GroupsService {
         select: ['contactId'],
       });
       groupData.leaders = membership.map((it) => it.contactId);
-      groupData.canEditGroup =
-        await this.groupsPermissionsService.hasPermissionForGroup(user, id);
+      groupData.canEditGroup = await this.authorization.hasPermission(
+        user,
+        'MANAGE_GROUP',
+        data.id,
+      );
       groupData.reports = childGroupIds
         ? await this.eventRepository.find({
             relations: { category: true, attendance: true },
@@ -724,7 +777,7 @@ export class GroupsService {
       metadata: { groupName: dto.name },
     });
 
-    await this.groupsPermissionsService.assertPermissionForGroup(user, dto.id);
+    await this.authorization.assertPermission(user, 'MANAGE_GROUP', dto.id);
 
     const currGroup = await this.repository
       .createQueryBuilder()
@@ -804,7 +857,7 @@ export class GroupsService {
   }
 
   async remove(id: number, user: any): Promise<void> {
-    await this.groupsPermissionsService.assertPermissionForGroup(user, id);
+    await this.authorization.assertPermission(user, 'MANAGE_GROUP', id);
     await this.treeRepository.delete(id);
   }
 
@@ -827,8 +880,10 @@ export class GroupsService {
 
   async getMyGroups(user: any): Promise<GroupListDto[]> {
     // Get groups that the user has access to based on their role/permissions
-    const groupIds =
-      await this.groupsPermissionsService.getUserIsMemberLeaderGroupIds(user);
+    const groupIds = await this.authorization.getGroupIdsByPermission(
+      user,
+      'VIEW_GROUP',
+    );
     if (groupIds.length === 0) {
       return [];
     }
@@ -885,11 +940,7 @@ export class GroupsService {
     limit = 50,
     offset = 0,
   ): Promise<any> {
-    const hasPermission =
-      await this.groupsPermissionsService.hasPermissionForGroup(user, groupId);
-    if (!hasPermission) {
-      throw new ClientFriendlyException('Access denied to this group');
-    }
+    await this.authorization.assertPermission(user, 'MANAGE_MEMBERS', groupId);
 
     const numericGroupId = Number(groupId);
     const numericLimit = Number(limit) || 50;
@@ -1029,12 +1080,7 @@ export class GroupsService {
    * Get SMS info for a group - returns member counts and phone availability.
    */
   async getGroupSmsInfo(groupId: number, user: any): Promise<any> {
-    // Check if user has permission to view this group
-    const hasPermission =
-      await this.groupsPermissionsService.hasPermissionForGroup(user, groupId);
-    if (!hasPermission) {
-      throw new ClientFriendlyException('Access denied to this group');
-    }
+    await this.authorization.assertPermission(user, 'MANAGE_GROUP', groupId);
 
     // Get all active memberships for the group
     const memberships = await this.membershipRepository.find({
@@ -1092,12 +1138,7 @@ export class GroupsService {
       throw new NotFoundException(`Group with ID ${groupId} not found`);
     }
 
-    // Check if user has permission
-    const hasPermission =
-      await this.groupsPermissionsService.hasPermissionForGroup(user, groupId);
-    if (!hasPermission) {
-      throw new BadRequestException('Access denied to this group');
-    }
+    await this.authorization.assertPermission(user, 'MANAGE_GROUP', groupId);
 
     // Validate message
     if (!message || message.trim().length === 0) {
@@ -1212,19 +1253,12 @@ export class GroupsService {
     contactId: number,
     user: any,
   ): Promise<{ id: number; name: string } | null> {
-    const groupId =
-      await this.groupsPermissionsService.getContactLocationGroupId(contactId);
+    const groupId = await this.getContactLocationGroupId(contactId);
     if (groupId === null) {
       return null;
     }
 
-    const hasAccess = await this.groupsPermissionsService.hasPermissionForGroup(
-      user,
-      groupId,
-    );
-    if (!hasAccess) {
-      throw new ClientFriendlyException('Access denied to this location group');
-    }
+    await this.authorization.assertPermission(user, 'VIEW_GROUP', groupId);
 
     const group = await this.tenantAwareGroupRepository.findOne({
       where: { id: groupId },

@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { forwardRef, Module } from '@nestjs/common';
 import { HttpModule } from '@nestjs/axios';
 import { GroupsService } from './services/groups.service';
 import { GroupCategoriesService } from './services/group-categories.service';
@@ -23,12 +23,14 @@ import { MiddlewareConsumer } from '@nestjs/common';
 import { AppLogger } from 'src/utils/app-logger.service';
 import { GroupImportService } from './services/group-import.service';
 import { GroupImportController } from './controllers/group-import.controller';
+import { AuthorizationModule } from '../authorization/authorization.module';
 
 @Module({
   imports: [
     VendorModule,
     HttpModule,
     TypeOrmModule.forFeature([...appEntities]),
+    forwardRef(() => AuthorizationModule),
   ],
   providers: [
     GroupsService,

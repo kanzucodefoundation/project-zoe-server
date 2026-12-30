@@ -67,7 +67,7 @@ describe('AuthorizationService', () => {
     };
 
     mockGroupTreeService = {
-      getGroupAndAllChildren: jest.fn().mockResolvedValue([]),
+      getGroupAndAllChildrenUncached: jest.fn().mockResolvedValue([]),
     };
 
     mockTenantContext = {
@@ -108,7 +108,9 @@ describe('AuthorizationService', () => {
       mockAssignmentRepo.find.mockResolvedValue([
         makeAssignment({ role: { permissions: [OTHER_PERMISSION] } as any }),
       ]);
-      mockGroupTreeService.getGroupAndAllChildren.mockResolvedValue([GROUP_A]);
+      mockGroupTreeService.getGroupAndAllChildrenUncached.mockResolvedValue([
+        GROUP_A,
+      ]);
       const result = await service.hasPermission(
         principal,
         PERMISSION,
@@ -121,7 +123,9 @@ describe('AuthorizationService', () => {
       mockAssignmentRepo.find.mockResolvedValue([
         makeAssignment({ groupId: GROUP_A }),
       ]);
-      mockGroupTreeService.getGroupAndAllChildren.mockResolvedValue([GROUP_A]);
+      mockGroupTreeService.getGroupAndAllChildrenUncached.mockResolvedValue([
+        GROUP_A,
+      ]);
       const result = await service.hasPermission(
         principal,
         PERMISSION,
@@ -135,7 +139,7 @@ describe('AuthorizationService', () => {
         makeAssignment({ groupId: GROUP_A }),
       ]);
       // GROUP_A expands to include GROUP_CHILD
-      mockGroupTreeService.getGroupAndAllChildren.mockResolvedValue([
+      mockGroupTreeService.getGroupAndAllChildrenUncached.mockResolvedValue([
         GROUP_A,
         GROUP_CHILD,
       ]);
@@ -152,7 +156,7 @@ describe('AuthorizationService', () => {
         makeAssignment({ groupId: GROUP_SIBLING }),
       ]);
       // GROUP_SIBLING expands only to itself, not GROUP_A
-      mockGroupTreeService.getGroupAndAllChildren.mockResolvedValue([
+      mockGroupTreeService.getGroupAndAllChildrenUncached.mockResolvedValue([
         GROUP_SIBLING,
       ]);
       const result = await service.hasPermission(
@@ -194,8 +198,8 @@ describe('AuthorizationService', () => {
 
     it('empty authorized set never returns true', async () => {
       mockAssignmentRepo.find.mockResolvedValue([makeAssignment()]);
-      // getGroupAndAllChildren returns empty set
-      mockGroupTreeService.getGroupAndAllChildren.mockResolvedValue([]);
+      // getGroupAndAllChildrenUncached returns empty set
+      mockGroupTreeService.getGroupAndAllChildrenUncached.mockResolvedValue([]);
       const result = await service.hasPermission(
         principal,
         PERMISSION,
@@ -217,7 +221,9 @@ describe('AuthorizationService', () => {
       mockAssignmentRepo.find.mockResolvedValue([
         makeAssignment({ groupId: GROUP_A }),
       ]);
-      mockGroupTreeService.getGroupAndAllChildren.mockResolvedValue([GROUP_A]);
+      mockGroupTreeService.getGroupAndAllChildrenUncached.mockResolvedValue([
+        GROUP_A,
+      ]);
       await expect(
         service.assertPermission(principal, PERMISSION, GROUP_A),
       ).resolves.toBeUndefined();
@@ -238,7 +244,7 @@ describe('AuthorizationService', () => {
       mockAssignmentRepo.find.mockResolvedValue([
         makeAssignment({ groupId: GROUP_A }),
       ]);
-      mockGroupTreeService.getGroupAndAllChildren.mockResolvedValue([
+      mockGroupTreeService.getGroupAndAllChildrenUncached.mockResolvedValue([
         GROUP_A,
         GROUP_CHILD,
       ]);
@@ -256,7 +262,7 @@ describe('AuthorizationService', () => {
         makeAssignment({ id: 2, groupId: GROUP_B }),
       ]);
       // Both groups expand to include GROUP_CHILD
-      mockGroupTreeService.getGroupAndAllChildren.mockResolvedValue([
+      mockGroupTreeService.getGroupAndAllChildrenUncached.mockResolvedValue([
         GROUP_A,
         GROUP_B,
         GROUP_CHILD,
@@ -290,7 +296,9 @@ describe('AuthorizationService', () => {
           role: { permissions: ['MANAGE_MEMBERS', 'VIEW_BUDGET'] } as any,
         }),
       ]);
-      mockGroupTreeService.getGroupAndAllChildren.mockResolvedValue([GROUP_A]);
+      mockGroupTreeService.getGroupAndAllChildrenUncached.mockResolvedValue([
+        GROUP_A,
+      ]);
       const result = await service.getEffectivePermissions(principal, GROUP_A);
       expect(result).toEqual(
         expect.arrayContaining([PERMISSION, 'VIEW_BUDGET', 'MANAGE_MEMBERS']),
@@ -304,7 +312,7 @@ describe('AuthorizationService', () => {
         makeAssignment({ groupId: GROUP_A }),
       ]);
       // GROUP_A's expansion includes GROUP_CHILD
-      mockGroupTreeService.getGroupAndAllChildren.mockResolvedValue([
+      mockGroupTreeService.getGroupAndAllChildrenUncached.mockResolvedValue([
         GROUP_A,
         GROUP_CHILD,
       ]);
