@@ -11,7 +11,7 @@ import { TaskComment } from './entities/task-comment.entity';
 import { TaskAttachment } from './entities/task-attachment.entity';
 import GroupMembership from '../groups/entities/groupMembership.entity';
 import Group from '../groups/entities/group.entity';
-import { GroupPermissionsService } from '../groups/services/group-permissions.service';
+import { AuthorizationService } from '../authorization/authorization.service';
 import { TenantContext } from '../shared/tenant/tenant-context';
 import { TenantAwareRepository } from '../shared/repository/tenant-aware.repository';
 import { ContactActivityService } from '../crm/contact-activity.service';
@@ -79,7 +79,7 @@ export class TasksService {
     @Inject('CONNECTION') connection: Connection,
     private readonly tenantContext: TenantContext,
     private readonly contactActivityService: ContactActivityService,
-    private readonly groupPermissionsService: GroupPermissionsService,
+    private readonly authorization: AuthorizationService,
     private readonly notificationsService: NotificationsService,
   ) {
     this.connection = connection;
@@ -135,7 +135,7 @@ export class TasksService {
         console.error('Failed to send task-assigned notification:', err);
       }
     }
-    
+
     return this.findTaskWithRelations(saved.id, tenantId);
   }
 
@@ -154,21 +154,19 @@ export class TasksService {
 
     const accessibleLocationGroupIds =
       await this.resolveAccessibleLocationGroupIds(user);
-    if (accessibleLocationGroupIds !== null) {
-      const requestedLocationGroupIds = filters.locationGroupIds?.length
-        ? new Set(filters.locationGroupIds)
-        : null;
-      const effectiveLocationGroupIds = requestedLocationGroupIds
-        ? accessibleLocationGroupIds.filter((id) =>
-            requestedLocationGroupIds.has(id),
-          )
-        : accessibleLocationGroupIds;
+    const requestedLocationGroupIds = filters.locationGroupIds?.length
+      ? new Set(filters.locationGroupIds)
+      : null;
+    const effectiveLocationGroupIds = requestedLocationGroupIds
+      ? accessibleLocationGroupIds.filter((id) =>
+          requestedLocationGroupIds.has(id),
+        )
+      : accessibleLocationGroupIds;
 
-      if (effectiveLocationGroupIds.length === 0) {
-        return { data: [], groups: [], total: 0 };
-      }
-      filters = { ...filters, locationGroupIds: effectiveLocationGroupIds };
+    if (effectiveLocationGroupIds.length === 0) {
+      return { data: [], groups: [], total: 0 };
     }
+    filters = { ...filters, locationGroupIds: effectiveLocationGroupIds };
 
     const qb = this.taskRepository
       .createQueryBuilder('task')
@@ -271,7 +269,10 @@ export class TasksService {
     };
   }
 
-  async findAllForContact(contactId: number, user: any): Promise<TaskWithLocationGroup[]> {
+  async findAllForContact(
+    contactId: number,
+    user: any,
+  ): Promise<TaskWithLocationGroup[]> {
     const tenantId = this.tenantContext.requireTenant();
     await this.assertContactLocationAccess(contactId, user);
     const tasks = await this.taskRepository.find({
@@ -282,7 +283,10 @@ export class TasksService {
       relations: [...TASK_DETAIL_RELATIONS],
       order: { createdAt: 'DESC' },
     });
-    const tasksWithLocationGroups = await this.attachLocationGroups(tasks, tenantId);
+    const tasksWithLocationGroups = await this.attachLocationGroups(
+      tasks,
+      tenantId,
+    );
     tasksWithLocationGroups.forEach((task) => {
       this.sanitizeTaskUsers(task);
       this.attachContactAddress(task);
@@ -571,21 +575,18 @@ export class TasksService {
     delete contact.addresses;
   }
 
-  // Returns the location-purpose group ids the user may view tasks for, or
-  // null when the user is unrestricted (admin) and should see every location.
-  // A leader's accessible groups already expand to include all descendants
-  // (see GroupPermissionsService.getUserGroupIds), so a leader of a
-  // structure group above location (FOB/region/network/movement) naturally
-  // resolves to every location beneath it, while a location leader resolves
-  // to just their own location.
+  // Returns the location-purpose group ids the user may view tasks for.
+  // VIEW_GROUP cascades to all descendants of the group it is assigned at, so
+  // holding it on a structure group above location (FOB/region/network/
+  // movement) or on the tenant root resolves to every location beneath, while
+  // holding it on a location resolves to just that location.
   private async resolveAccessibleLocationGroupIds(
     user: any,
-  ): Promise<number[] | null> {
-    const accessibleGroupIds =
-      await this.groupPermissionsService.getAccessibleGroupIds(user);
-    if (accessibleGroupIds === null) {
-      return null;
-    }
+  ): Promise<number[]> {
+    const accessibleGroupIds = await this.authorization.getGroupIdsByPermission(
+      user,
+      'VIEW_GROUP',
+    );
     if (accessibleGroupIds.length === 0) {
       return [];
     }
@@ -611,9 +612,6 @@ export class TasksService {
   ): Promise<void> {
     const accessibleLocationGroupIds =
       await this.resolveAccessibleLocationGroupIds(user);
-    if (accessibleLocationGroupIds === null) {
-      return;
-    }
 
     const hasAccess = accessibleLocationGroupIds.length
       ? await this.membershipRepository

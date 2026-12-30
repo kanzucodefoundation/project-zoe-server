@@ -2,7 +2,7 @@ import { Injectable, Inject, NotFoundException, Logger } from '@nestjs/common';
 import { Between, Brackets, Connection, In, Repository } from 'typeorm';
 import { ReportSubmission } from '../reports/entities/report.submission.entity';
 import { Report } from '../reports/entities/report.entity';
-import { GroupPermissionsService } from '../groups/services/group-permissions.service';
+import { AuthorizationService } from '../authorization/authorization.service';
 import Group from '../groups/entities/group.entity';
 import Person from '../crm/entities/person.entity';
 import Contact from '../crm/entities/contact.entity';
@@ -48,7 +48,7 @@ export class DashboardService {
 
   constructor(
     @Inject('CONNECTION') connection: Connection,
-    private groupPermissionsService: GroupPermissionsService,
+    private readonly authorization: AuthorizationService,
     private readonly tenantContext: TenantContext,
   ) {
     this.reportSubmissionRepository =
@@ -64,9 +64,9 @@ export class DashboardService {
     timeRange: string = 'month',
     groupId?: number,
   ): Promise<any> {
-    // Get user's accessible groups
-    const userGroupIds =
-      await this.groupPermissionsService.getUserGroupIds(user);
+    // The selected group's subtree, or everything the user can view. Empty
+    // means no access, so it must match no submissions rather than all of them.
+    const groupIds = await this.resolveAccessibleGroupIds(user, groupId);
 
     // Get date range based on timeRange parameter
     const { startDate, endDate } = this.getDateRange(timeRange);
@@ -86,23 +86,8 @@ export class DashboardService {
     // Get submissions for this report
     const where: any = {
       report: { id: sundayServiceReport.id },
+      group: { id: In(groupIds) },
     };
-
-    // Filter by specific group if provided, otherwise use user's accessible groups
-    if (groupId) {
-      // Verify user has access to this group
-      if (userGroupIds.includes(groupId)) {
-        // Get the selected group and all its descendants
-        const groupIdsToFilter = await this.getGroupAndDescendantIds(groupId);
-        // Only include groups the user has access to
-        const allowedGroupIds = groupIdsToFilter.filter((id) =>
-          userGroupIds.includes(id),
-        );
-        where.group = { id: In(allowedGroupIds) };
-      }
-    } else if (userGroupIds.length > 0) {
-      where.group = { id: In(userGroupIds) };
-    }
 
     // Filter by reporting period, not submittedAt (see CLAUDE.md: reportingPeriod
     // is the time axis for trend/period queries; submittedAt is audit-only)
@@ -130,14 +115,10 @@ export class DashboardService {
     );
 
     // PGA trend and location ranking, scoped to the same group selection
-    const chartGroupIds = await this.resolveAccessibleGroupIds(user, groupId);
-    const pgaTrend = await this.getPgaTrend(
-      sundayServiceReport.id,
-      chartGroupIds,
-    );
+    const pgaTrend = await this.getPgaTrend(sundayServiceReport.id, groupIds);
     const locationRanking = await this.getLocationPgaRanking(
       sundayServiceReport.id,
-      chartGroupIds,
+      groupIds,
     );
 
     return {
@@ -296,8 +277,10 @@ export class DashboardService {
     user: any,
     groupId?: number,
   ): Promise<number[]> {
-    const userGroupIds =
-      await this.groupPermissionsService.getUserGroupIds(user);
+    const userGroupIds = await this.authorization.getGroupIdsByPermission(
+      user,
+      'VIEW_GROUP',
+    );
 
     if (!groupId) {
       return userGroupIds;
@@ -397,9 +380,9 @@ export class DashboardService {
     }));
   }
   /**
- * The (month, day) pairs for today through the next 6 days, used to filter
- * contacts at the SQL level instead of loading every contact in the tenant.
- */
+   * The (month, day) pairs for today through the next 6 days, used to filter
+   * contacts at the SQL level instead of loading every contact in the tenant.
+   */
   private getBirthdayWindowDays(today: Date): { month: number; day: number }[] {
     const days: { month: number; day: number }[] = [];
     for (let i = 0; i <= 6; i++) {
@@ -494,7 +477,9 @@ export class DashboardService {
       current = hierarchy.get(current.parentId);
     }
 
-    return current?.purpose === GroupCategoryPurpose.LOCATION ? current.name : null;
+    return current?.purpose === GroupCategoryPurpose.LOCATION
+      ? current.name
+      : null;
   }
 
   /**
@@ -520,7 +505,9 @@ export class DashboardService {
    * as the fallback label when a contact has no resolvable Location
    * ancestor, instead of a generic placeholder string.
    */
-  private resolveTenantRootName(hierarchy: Map<number, GroupHierarchyEntry>): string {
+  private resolveTenantRootName(
+    hierarchy: Map<number, GroupHierarchyEntry>,
+  ): string {
     const roots = [...hierarchy.values()].filter((g) => g.parentId == null);
 
     if (roots.length === 0) {
@@ -600,7 +587,9 @@ export class DashboardService {
             hierarchy,
           );
           const resolvedLocation =
-            locationNames.length > 0 ? locationNames.join(', ') : rootFallbackName;
+            locationNames.length > 0
+              ? locationNames.join(', ')
+              : rootFallbackName;
 
           for (let i = 0; i <= 6; i++) {
             const checkDate = new Date(today);
@@ -626,12 +615,16 @@ export class DashboardService {
           return null;
         } catch (error) {
           this.logger.warn(
-            `Failed to resolve birthday entry for contact ${contact.id}: ${error instanceof Error ? error.message : error}`,
+            `Failed to resolve birthday entry for contact ${contact.id}: ${
+              error instanceof Error ? error.message : error
+            }`,
           );
           return null;
         }
       })
-      .filter((item): item is BirthdayEntry & { _sortDate: Date } => item !== null)
+      .filter(
+        (item): item is BirthdayEntry & { _sortDate: Date } => item !== null,
+      )
       .sort((a, b) => a._sortDate.getTime() - b._sortDate.getTime())
       .map(({ _sortDate, ...birthday }) => birthday);
 

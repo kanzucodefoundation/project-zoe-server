@@ -9,8 +9,7 @@ import GroupMembership from '../groups/entities/groupMembership.entity';
 import Group from '../groups/entities/group.entity';
 import { TenantContext } from '../shared/tenant/tenant-context';
 import { ContactActivityService } from '../crm/contact-activity.service';
-import { GroupPermissionsService } from '../groups/services/group-permissions.service';
-import { roleAdmin } from '../auth/constants';
+import { AuthorizationService } from '../authorization/authorization.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationType } from '../notifications/entities/notification.entity';
 
@@ -41,8 +40,8 @@ function createChainableQb(terminalMethods: Record<string, jest.Mock>) {
 
 describe('TasksService — location-based visibility scoping', () => {
   let service: TasksService;
-  let mockGroupPermissionsService: {
-    getAccessibleGroupIds: jest.Mock;
+  let mockAuthorization: {
+    getGroupIdsByPermission: jest.Mock;
   };
   let mockTaskRepo: any;
   let mockCommentRepo: any;
@@ -52,7 +51,7 @@ describe('TasksService — location-based visibility scoping', () => {
   let groupQb: any;
   let membershipQb: any;
   let commentQb: any;
-  let mockNotificationsService:any;
+  let mockNotificationsService: any;
   let consoleErrorSpy: jest.SpyInstance;
 
   const buildUser = (overrides: Record<string, any> = {}) => ({
@@ -61,8 +60,6 @@ describe('TasksService — location-based visibility scoping', () => {
     roles: [],
     ...overrides,
   });
-
-  const buildAdmin = () => buildUser({ roles: [roleAdmin.role] });
 
   beforeEach(async () => {
     taskQb = createChainableQb({
@@ -98,7 +95,9 @@ describe('TasksService — location-based visibility scoping', () => {
     };
     mockNotificationsService = {
       create: jest.fn().mockResolvedValue({}),
-      findAllForUser: jest.fn().mockResolvedValue({ data: [], total: 0, unreadCount: 0, }),
+      findAllForUser: jest
+        .fn()
+        .mockResolvedValue({ data: [], total: 0, unreadCount: 0 }),
       getUnreadCount: jest.fn().mockResolvedValue(0),
       markAsRead: jest.fn().mockResolvedValue({}),
       markAllAsRead: jest.fn().mockResolvedValue({ updated: 0 }),
@@ -120,8 +119,8 @@ describe('TasksService — location-based visibility scoping', () => {
       transaction: jest.fn((fn: any) => fn({})) as any,
     };
 
-    mockGroupPermissionsService = {
-      getAccessibleGroupIds: jest.fn(),
+    mockAuthorization = {
+      getGroupIdsByPermission: jest.fn(),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -137,11 +136,11 @@ describe('TasksService — location-based visibility scoping', () => {
           useValue: { record: jest.fn().mockResolvedValue(undefined) },
         },
         {
-          provide: GroupPermissionsService,
-          useValue: mockGroupPermissionsService,
+          provide: AuthorizationService,
+          useValue: mockAuthorization,
         },
         {
-          provide: NotificationsService, 
+          provide: NotificationsService,
           useValue: mockNotificationsService,
         },
       ],
@@ -154,17 +153,34 @@ describe('TasksService — location-based visibility scoping', () => {
   });
 
   describe('findAll', () => {
-    it('is unrestricted for admins and never queries the group hierarchy', async () => {
-      mockGroupPermissionsService.getAccessibleGroupIds.mockResolvedValue(null);
+    it('scopes by the VIEW_GROUP permission', async () => {
+      mockAuthorization.getGroupIdsByPermission.mockResolvedValue([]);
+      const user = buildUser();
 
-      await service.findAll(1, 20, {}, buildAdmin());
+      await service.findAll(1, 20, {}, user);
 
-      expect(mockGroupRepo.createQueryBuilder).not.toHaveBeenCalled();
-      expect(mockTaskRepo.createQueryBuilder).toHaveBeenCalled();
+      expect(mockAuthorization.getGroupIdsByPermission).toHaveBeenCalledWith(
+        user,
+        'VIEW_GROUP',
+      );
+    });
+
+    it('gives the legacy admin role no bypass', async () => {
+      mockAuthorization.getGroupIdsByPermission.mockResolvedValue([]);
+
+      const result = await service.findAll(
+        1,
+        20,
+        {},
+        buildUser({ roles: ['RoleAdmin'] }),
+      );
+
+      expect(result).toEqual({ data: [], groups: [], total: 0 });
+      expect(mockTaskRepo.createQueryBuilder).not.toHaveBeenCalled();
     });
 
     it('returns an empty page without querying tasks when the user has no accessible groups', async () => {
-      mockGroupPermissionsService.getAccessibleGroupIds.mockResolvedValue([]);
+      mockAuthorization.getGroupIdsByPermission.mockResolvedValue([]);
 
       const result = await service.findAll(1, 20, {}, buildUser());
 
@@ -173,10 +189,9 @@ describe('TasksService — location-based visibility scoping', () => {
     });
 
     it('scopes tasks to a single location for a direct location leader', async () => {
-      // getAccessibleGroupIds already expands leadership to include descendants
-      // (GroupPermissionsService.getUserGroupIds); a location leader's only
-      // LOCATION-purpose descendant is their own location.
-      mockGroupPermissionsService.getAccessibleGroupIds.mockResolvedValue([55]);
+      // getGroupIdsByPermission already includes descendants; a location
+      // leader's only LOCATION-purpose group is their own location.
+      mockAuthorization.getGroupIdsByPermission.mockResolvedValue([55]);
       groupQb.getMany.mockResolvedValue([{ id: 55 }]);
 
       await service.findAll(1, 20, {}, buildUser());
@@ -186,7 +201,7 @@ describe('TasksService — location-based visibility scoping', () => {
     });
 
     it('scopes tasks across every location beneath a higher-level (e.g. FOB) leader', async () => {
-      mockGroupPermissionsService.getAccessibleGroupIds.mockResolvedValue([
+      mockAuthorization.getGroupIdsByPermission.mockResolvedValue([
         1, 30, 40, 999,
       ]);
       // Only the LOCATION-purpose groups among the accessible ids survive.
@@ -198,9 +213,7 @@ describe('TasksService — location-based visibility scoping', () => {
     });
 
     it('intersects a client-supplied locationGroupIds filter with the accessible set instead of trusting it outright', async () => {
-      mockGroupPermissionsService.getAccessibleGroupIds.mockResolvedValue([
-        30, 40,
-      ]);
+      mockAuthorization.getGroupIdsByPermission.mockResolvedValue([30, 40]);
       groupQb.getMany.mockResolvedValue([{ id: 30 }, { id: 40 }]);
 
       await service.findAll(
@@ -234,7 +247,7 @@ describe('TasksService — location-based visibility scoping', () => {
     });
 
     it('returns an empty page when the requested locationGroupIds do not overlap the accessible set', async () => {
-      mockGroupPermissionsService.getAccessibleGroupIds.mockResolvedValue([30]);
+      mockAuthorization.getGroupIdsByPermission.mockResolvedValue([30]);
       groupQb.getMany.mockResolvedValue([{ id: 30 }]);
 
       const result = await service.findAll(
@@ -267,23 +280,12 @@ describe('TasksService — location-based visibility scoping', () => {
       await expect(service.findOne(TASK_ID, buildUser())).rejects.toThrow(
         NotFoundException,
       );
-      expect(
-        mockGroupPermissionsService.getAccessibleGroupIds,
-      ).not.toHaveBeenCalled();
-    });
-
-    it('lets an admin view any task regardless of location', async () => {
-      mockTaskRepo.findOne.mockResolvedValue(mockTask());
-      mockGroupPermissionsService.getAccessibleGroupIds.mockResolvedValue(null);
-
-      const result = await service.findOne(TASK_ID, buildAdmin());
-
-      expect(result.id).toBe(TASK_ID);
+      expect(mockAuthorization.getGroupIdsByPermission).not.toHaveBeenCalled();
     });
 
     it('lets a location leader view a task for a contact in their location', async () => {
       mockTaskRepo.findOne.mockResolvedValue(mockTask());
-      mockGroupPermissionsService.getAccessibleGroupIds.mockResolvedValue([55]);
+      mockAuthorization.getGroupIdsByPermission.mockResolvedValue([55]);
       groupQb.getMany.mockResolvedValue([{ id: 55 }]);
       membershipQb.getCount.mockResolvedValue(1);
 
@@ -294,7 +296,7 @@ describe('TasksService — location-based visibility scoping', () => {
 
     it('throws ForbiddenException when the task belongs to a contact outside the accessible locations', async () => {
       mockTaskRepo.findOne.mockResolvedValue(mockTask());
-      mockGroupPermissionsService.getAccessibleGroupIds.mockResolvedValue([55]);
+      mockAuthorization.getGroupIdsByPermission.mockResolvedValue([55]);
       groupQb.getMany.mockResolvedValue([{ id: 55 }]);
       membershipQb.getCount.mockResolvedValue(0);
 
@@ -305,7 +307,7 @@ describe('TasksService — location-based visibility scoping', () => {
 
     it('throws ForbiddenException immediately when the user has no accessible location groups at all', async () => {
       mockTaskRepo.findOne.mockResolvedValue(mockTask());
-      mockGroupPermissionsService.getAccessibleGroupIds.mockResolvedValue([]);
+      mockAuthorization.getGroupIdsByPermission.mockResolvedValue([]);
 
       await expect(service.findOne(TASK_ID, buildUser())).rejects.toThrow(
         ForbiddenException,
@@ -318,7 +320,7 @@ describe('TasksService — location-based visibility scoping', () => {
     const CONTACT_ID = 77;
 
     it('returns tasks when the user has access to the contact location', async () => {
-      mockGroupPermissionsService.getAccessibleGroupIds.mockResolvedValue([55]);
+      mockAuthorization.getGroupIdsByPermission.mockResolvedValue([55]);
       groupQb.getMany.mockResolvedValue([{ id: 55 }]);
       membershipQb.getCount.mockResolvedValue(1);
       mockTaskRepo.find.mockResolvedValue([]);
@@ -330,7 +332,7 @@ describe('TasksService — location-based visibility scoping', () => {
     });
 
     it('throws ForbiddenException and never queries tasks when the user lacks access to the contact location', async () => {
-      mockGroupPermissionsService.getAccessibleGroupIds.mockResolvedValue([55]);
+      mockAuthorization.getGroupIdsByPermission.mockResolvedValue([55]);
       groupQb.getMany.mockResolvedValue([{ id: 55 }]);
       membershipQb.getCount.mockResolvedValue(0);
 
@@ -338,16 +340,6 @@ describe('TasksService — location-based visibility scoping', () => {
         service.findAllForContact(CONTACT_ID, buildUser()),
       ).rejects.toThrow(ForbiddenException);
       expect(mockTaskRepo.find).not.toHaveBeenCalled();
-    });
-
-    it('lets an admin view any contact tasks without a location check', async () => {
-      mockGroupPermissionsService.getAccessibleGroupIds.mockResolvedValue(null);
-      mockTaskRepo.find.mockResolvedValue([]);
-
-      await service.findAllForContact(CONTACT_ID, buildAdmin());
-
-      expect(mockGroupRepo.createQueryBuilder).not.toHaveBeenCalled();
-      expect(mockTaskRepo.find).toHaveBeenCalled();
     });
   });
 
@@ -465,7 +457,11 @@ describe('TasksService — location-based visibility scoping', () => {
   describe('update — task-assigned notification dispatch', () => {
     it('sends a TASK_ASSIGNED notification when assignedToId changes to a new user', async () => {
       mockTaskRepo.findOne
-        .mockResolvedValueOnce({ id: 20, type: 'FOLLOW_UP', assignedTo: { id: 1 } })
+        .mockResolvedValueOnce({
+          id: 20,
+          type: 'FOLLOW_UP',
+          assignedTo: { id: 1 },
+        })
         .mockResolvedValueOnce({
           id: 20,
           type: 'FOLLOW_UP',
@@ -488,7 +484,11 @@ describe('TasksService — location-based visibility scoping', () => {
 
     it('does not send a notification when assignedToId is unchanged', async () => {
       mockTaskRepo.findOne
-        .mockResolvedValueOnce({ id: 21, type: 'FOLLOW_UP', assignedTo: { id: 3 } })
+        .mockResolvedValueOnce({
+          id: 21,
+          type: 'FOLLOW_UP',
+          assignedTo: { id: 3 },
+        })
         .mockResolvedValueOnce({
           id: 21,
           type: 'FOLLOW_UP',
@@ -505,7 +505,11 @@ describe('TasksService — location-based visibility scoping', () => {
 
     it('does not send a notification when the assignment is cleared', async () => {
       mockTaskRepo.findOne
-        .mockResolvedValueOnce({ id: 22, type: 'FOLLOW_UP', assignedTo: { id: 3 } })
+        .mockResolvedValueOnce({
+          id: 22,
+          type: 'FOLLOW_UP',
+          assignedTo: { id: 3 },
+        })
         .mockResolvedValueOnce({
           id: 22,
           type: 'FOLLOW_UP',
@@ -522,7 +526,11 @@ describe('TasksService — location-based visibility scoping', () => {
 
     it('does not let a rejected notification block the update', async () => {
       mockTaskRepo.findOne
-        .mockResolvedValueOnce({ id: 23, type: 'FOLLOW_UP', assignedTo: { id: 1 } })
+        .mockResolvedValueOnce({
+          id: 23,
+          type: 'FOLLOW_UP',
+          assignedTo: { id: 1 },
+        })
         .mockResolvedValueOnce({
           id: 23,
           type: 'FOLLOW_UP',

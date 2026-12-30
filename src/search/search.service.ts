@@ -1,8 +1,8 @@
 import { Injectable, Inject } from '@nestjs/common';
-import { Connection, Repository, ILike, In } from 'typeorm';
+import { Brackets, Connection, Repository, ILike, In } from 'typeorm';
 import Contact from '../crm/entities/contact.entity';
 import Group from '../groups/entities/group.entity';
-import { GroupPermissionsService } from '../groups/services/group-permissions.service';
+import { AuthorizationService } from '../authorization/authorization.service';
 
 @Injectable()
 export class SearchService {
@@ -11,7 +11,7 @@ export class SearchService {
 
   constructor(
     @Inject('CONNECTION') connection: Connection,
-    private groupPermissionsService: GroupPermissionsService,
+    private readonly authorization: AuthorizationService,
   ) {
     this.contactRepository = connection.getRepository(Contact);
     this.groupRepository = connection.getRepository(Group);
@@ -59,17 +59,25 @@ export class SearchService {
   ): Promise<any[]> {
     try {
       // Get user's accessible group IDs for contact filtering
-      const userGroupIds =
-        await this.groupPermissionsService.getUserGroupIds(user);
+      const userGroupIds = await this.authorization.getGroupIdsByPermission(
+        user,
+        'VIEW_GROUP',
+      );
 
       const queryBuilder = this.contactRepository
         .createQueryBuilder('contact')
         .leftJoinAndSelect('contact.person', 'person')
         .leftJoinAndSelect('contact.emails', 'emails')
         .leftJoinAndSelect('contact.phones', 'phones')
-        .where('person.firstName ILIKE :query', { query: searchQuery })
-        .orWhere('person.lastName ILIKE :query', { query: searchQuery })
-        .orWhere('emails.value ILIKE :query', { query: searchQuery });
+        // Bracketed so the group filter below applies to every match, not
+        // just the last OR term.
+        .where(
+          new Brackets((qb) => {
+            qb.where('person.firstName ILIKE :query', { query: searchQuery })
+              .orWhere('person.lastName ILIKE :query', { query: searchQuery })
+              .orWhere('emails.value ILIKE :query', { query: searchQuery });
+          }),
+        );
 
       if (userGroupIds.length > 0) {
         queryBuilder
@@ -104,8 +112,10 @@ export class SearchService {
   ): Promise<any[]> {
     try {
       // Get user's accessible group IDs
-      const userGroupIds =
-        await this.groupPermissionsService.getUserGroupIds(user);
+      const userGroupIds = await this.authorization.getGroupIdsByPermission(
+        user,
+        'VIEW_GROUP',
+      );
 
       if (userGroupIds.length === 0) {
         return [];
