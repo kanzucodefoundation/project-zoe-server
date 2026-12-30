@@ -62,7 +62,9 @@ export class GroupTreeService {
       where: { id: groupId },
       select: ['id', 'parentId'],
     });
-    let currentParentId = startGroup?.parentId ? Number(startGroup.parentId) : null;
+    let currentParentId = startGroup?.parentId
+      ? Number(startGroup.parentId)
+      : null;
 
     while (currentParentId !== null && !isNaN(currentParentId)) {
       if (visited.has(currentParentId)) break;
@@ -73,7 +75,9 @@ export class GroupTreeService {
         where: { id: currentParentId },
         select: ['id', 'parentId'],
       });
-      currentParentId = parentNode?.parentId ? Number(parentNode.parentId) : null;
+      currentParentId = parentNode?.parentId
+        ? Number(parentNode.parentId)
+        : null;
     }
 
     return ancestorIds;
@@ -99,6 +103,17 @@ export class GroupTreeService {
     await this.cacheManager.set(cacheKey, result, 30 * 60 * 1000);
     return result;
   }
+
+  /**
+   * Same result as getGroupAndAllChildren, read straight from the database.
+   * Permission checks use this so that creating, moving or deleting a group
+   * affects access immediately. Costs one query per tree level.
+   */
+  async getGroupAndAllChildrenUncached(groupIds: number[]): Promise<number[]> {
+    if (groupIds.length === 0) return [];
+    return Array.from(await this.findDescendantIds(groupIds));
+  }
+
   /**
    * Get categories for the given groups, including parent categories
    * For example, if groups are fellowships under zones, return ['fellowship', 'zone', 'location']

@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { forwardRef, Module } from '@nestjs/common';
 import { GroupsModule } from '../groups/groups.module';
 import { AuditModule } from '../audit/audit.module';
 import { AuthorizationService } from './authorization.service';
@@ -8,7 +8,7 @@ import { RolesController } from './roles.controller';
 import { RoleAssignmentsController } from './role-assignments.controller';
 
 @Module({
-  imports: [GroupsModule, AuditModule],
+  imports: [forwardRef(() => GroupsModule), AuditModule],
   providers: [AuthorizationService, RolesService, RoleAssignmentsService],
   controllers: [RolesController, RoleAssignmentsController],
   exports: [AuthorizationService, RolesService, RoleAssignmentsService],

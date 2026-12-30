@@ -100,6 +100,35 @@ describe('GroupTreeService', () => {
     });
   });
 
+  describe('getGroupAndAllChildrenUncached', () => {
+    it('sees a group created after the cached lookup was stored', async () => {
+      const groups = [{ id: 11, parentId: 10 }];
+      mockGroupRepo.find.mockImplementation(({ where }: any) =>
+        Promise.resolve(
+          groups.filter((g) => extractIds(where.parentId).includes(g.parentId)),
+        ),
+      );
+      const stored = new Map<string, number[]>();
+      mockCache.get.mockImplementation(async (key: string) => stored.get(key));
+      mockCache.set.mockImplementation(async (key: string, ids: number[]) => {
+        stored.set(key, ids);
+      });
+      await service.getGroupAndAllChildren([10]);
+
+      groups.push({ id: 12, parentId: 11 });
+
+      expect(await service.getGroupAndAllChildren([10])).toEqual([10, 11]);
+      expect(await service.getGroupAndAllChildrenUncached([10])).toEqual([
+        10, 11, 12,
+      ]);
+    });
+
+    it('returns an empty array without querying for empty input', async () => {
+      expect(await service.getGroupAndAllChildrenUncached([])).toEqual([]);
+      expect(mockGroupRepo.find).not.toHaveBeenCalled();
+    });
+  });
+
   describe('getCategoriesForGroups', () => {
     it('returns empty array for empty input', async () => {
       const result = await service.getCategoriesForGroups([]);
@@ -199,7 +228,8 @@ describe('GroupTreeService', () => {
         return Promise.resolve(null);
       });
       mockGroupRepo.find.mockImplementation(({ where }: any) => {
-        const ids = where.parentId?._value || where.parentId?.value || [where.parentId];
+        const ids = where.parentId?._value ||
+          where.parentId?.value || [where.parentId];
         if (ids.includes(10)) return Promise.resolve([{ id: 11 }]);
         return Promise.resolve([]);
       });

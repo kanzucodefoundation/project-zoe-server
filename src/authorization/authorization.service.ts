@@ -22,27 +22,11 @@ export class AuthorizationService {
     permission: string,
     groupId: number,
   ): Promise<boolean> {
-    const tenantId = this.tenantContext.requireTenant();
-
-    const assignments = await this.assignmentRepo.find({
-      where: { userId: principal.id, tenantId, revokedAt: IsNull() },
-      relations: ['role'],
-    });
-
-    const matchingAssignments = assignments.filter((a) =>
-      a.role.permissions.includes(permission),
+    const permittedIds = await this.getGroupIdsByPermission(
+      principal,
+      permission,
     );
-
-    if (matchingAssignments.length === 0) return false;
-
-    for (const assignment of matchingAssignments) {
-      const expandedIds = await this.groupTreeService.getGroupAndAllChildren([
-        assignment.groupId,
-      ]);
-      if (expandedIds.includes(groupId)) return true;
-    }
-
-    return false;
+    return permittedIds.includes(groupId);
   }
 
   async assertPermission(
@@ -76,7 +60,9 @@ export class AuthorizationService {
     if (matchingGroupIds.length === 0) return [];
 
     const expandedIds =
-      await this.groupTreeService.getGroupAndAllChildren(matchingGroupIds);
+      await this.groupTreeService.getGroupAndAllChildrenUncached(
+        matchingGroupIds,
+      );
 
     return [...new Set(expandedIds)];
   }
@@ -95,9 +81,10 @@ export class AuthorizationService {
     const permissions = new Set<string>();
 
     for (const assignment of assignments) {
-      const expandedIds = await this.groupTreeService.getGroupAndAllChildren([
-        assignment.groupId,
-      ]);
+      const expandedIds =
+        await this.groupTreeService.getGroupAndAllChildrenUncached([
+          assignment.groupId,
+        ]);
       if (expandedIds.includes(groupId)) {
         for (const perm of assignment.role.permissions) {
           permissions.add(perm);
