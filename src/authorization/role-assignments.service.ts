@@ -30,7 +30,13 @@ const ASSIGNMENT_WITH_USER_FIELDS = {
   assignedAt: true,
   revokedById: true,
   revokedAt: true,
-  role: { id: true, name: true, description: true, permissions: true },
+  role: {
+    id: true,
+    name: true,
+    description: true,
+    permissions: true,
+    isActive: true,
+  },
   user: { id: true, username: true, contactId: true, isActive: true },
 } as const;
 
@@ -74,6 +80,11 @@ export class RoleAssignmentsService {
     if (!role) {
       throw new BadRequestException(
         `Role ${dto.roleId} not found in current tenant`,
+      );
+    }
+    if (!role.isActive) {
+      throw new BadRequestException(
+        `Role ${dto.roleId} is inactive and cannot be assigned`,
       );
     }
 
@@ -155,9 +166,12 @@ export class RoleAssignmentsService {
       );
     }
 
-    if (assignment.role.permissions.includes(PERMISSIONS.MANAGE_ROLES.key)) {
+    if (
+      assignment.role.isActive &&
+      assignment.role.permissions.includes(PERMISSIONS.MANAGE_ROLES.key)
+    ) {
       const otherManageRoles = await this.assignmentRepo.find({
-        where: { tenantId, revokedAt: IsNull() },
+        where: { tenantId, revokedAt: IsNull(), role: { isActive: true } },
         relations: ['role'],
       });
 

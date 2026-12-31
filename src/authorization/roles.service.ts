@@ -45,6 +45,36 @@ export class RolesService {
     }
   }
 
+  // Only assignments of active roles grant anything, so an inactive role does
+  // not count as a remaining way to manage roles.
+  private async assertNotLastManageRolesRole(
+    role: Role,
+    tenantId: number,
+    action: 'delete' | 'deactivate',
+  ): Promise<void> {
+    if (
+      !role.isActive ||
+      !role.permissions.includes(PERMISSIONS.MANAGE_ROLES.key)
+    ) {
+      return;
+    }
+
+    const activeAssignments = await this.assignmentRepo.find({
+      where: { tenantId, revokedAt: IsNull(), role: { isActive: true } },
+      relations: ['role'],
+    });
+
+    const otherManageRolesExists = activeAssignments
+      .filter((a) => a.roleId !== role.id)
+      .some((a) => a.role.permissions.includes(PERMISSIONS.MANAGE_ROLES.key));
+
+    if (!otherManageRolesExists) {
+      throw new BadRequestException(
+        `Cannot ${action} the last role with MANAGE_ROLES — the tenant would be locked out`,
+      );
+    }
+  }
+
   async findAll(): Promise<Role[]> {
     const tenantId = this.tenantContext.requireTenant();
     return this.roleRepo.find({ where: { tenantId } });
@@ -79,6 +109,7 @@ export class RolesService {
       name: dto.name,
       description: dto.description ?? null,
       permissions: dto.permissions,
+      isActive: true,
     });
 
     const saved = await this.roleRepo.save(role);
@@ -97,12 +128,22 @@ export class RolesService {
 
   async update(
     id: number,
-    dto: { name?: string; description?: string; permissions?: string[] },
+    dto: {
+      name?: string;
+      description?: string;
+      permissions?: string[];
+      isActive?: boolean;
+    },
     performedBy: UserDto,
   ): Promise<Role> {
     await this.assertCanManageRoles(performedBy);
     const role = await this.findOne(id);
     const tenantId = this.tenantContext.requireTenant();
+
+    const wasActive = role.isActive;
+    if (dto.isActive === false) {
+      await this.assertNotLastManageRolesRole(role, tenantId, 'deactivate');
+    }
 
     if (dto.permissions !== undefined) {
       const invalid = dto.permissions.filter(
@@ -118,6 +159,7 @@ export class RolesService {
     if (dto.name !== undefined) role.name = dto.name;
     if (dto.description !== undefined)
       role.description = dto.description ?? null;
+    if (dto.isActive !== undefined) role.isActive = dto.isActive;
 
     const saved = await this.roleRepo.save(role);
 
@@ -126,6 +168,11 @@ export class RolesService {
       entityType: 'Role',
       entityId: saved.id,
       action: AuditAction.UPDATED,
+      ...(saved.isActive !== wasActive && {
+        field: 'isActive',
+        previousValue: wasActive,
+        newValue: saved.isActive,
+      }),
       performedById: performedBy.id,
       performedByName: performedBy.fullName,
     });
@@ -138,22 +185,7 @@ export class RolesService {
     const role = await this.findOne(id);
     const tenantId = this.tenantContext.requireTenant();
 
-    if (role.permissions.includes(PERMISSIONS.MANAGE_ROLES.key)) {
-      const otherAssignments = await this.assignmentRepo.find({
-        where: { tenantId, revokedAt: IsNull() },
-        relations: ['role'],
-      });
-
-      const otherManageRolesExists = otherAssignments
-        .filter((a) => a.roleId !== id)
-        .some((a) => a.role.permissions.includes(PERMISSIONS.MANAGE_ROLES.key));
-
-      if (!otherManageRolesExists) {
-        throw new BadRequestException(
-          'Cannot delete the last role with MANAGE_ROLES — the tenant would be locked out',
-        );
-      }
-    }
+    await this.assertNotLastManageRolesRole(role, tenantId, 'delete');
 
     await this.roleRepo.remove(role);
 

@@ -196,6 +196,15 @@ describe('AuthorizationService', () => {
       );
     });
 
+    it('only considers assignments of active roles', async () => {
+      await service.hasPermission(principal, PERMISSION, GROUP_A);
+      await service.getEffectivePermissions(principal, GROUP_A);
+      expect(mockAssignmentRepo.find).toHaveBeenCalledTimes(2);
+      for (const [options] of mockAssignmentRepo.find.mock.calls) {
+        expect(options.where.role).toEqual({ isActive: true });
+      }
+    });
+
     it('empty authorized set never returns true', async () => {
       mockAssignmentRepo.find.mockResolvedValue([makeAssignment()]);
       // getGroupAndAllChildrenUncached returns empty set

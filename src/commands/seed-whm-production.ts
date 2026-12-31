@@ -18,7 +18,9 @@ import { NestFactory } from '@nestjs/core';
 import { AppModule } from '../app.module';
 import { ComprehensiveSeedService } from '../seed/comprehensive-seed.service';
 import { WhmGroupTreeSeedService } from '../seed/whm/whm-group-tree.seed';
+import { SeedService } from '../seed/seed.service';
 import { Logger } from '@nestjs/common';
+import { Connection } from 'typeorm';
 
 async function promptAdminCredentials(): Promise<{
   email: string;
@@ -79,7 +81,7 @@ async function run() {
     }
 
     Logger.log('🏢 Seeding tenant...');
-    await comprehensiveSeed.ensureDefaultTenant();
+    const tenant = await comprehensiveSeed.ensureDefaultTenant();
 
     Logger.log('🔐 Seeding roles...');
     await comprehensiveSeed.seedRoles();
@@ -97,6 +99,11 @@ async function run() {
       await comprehensiveSeed.seedAdminUser(adminCredentials);
       await groupTreeSeed.assignAdminToMovement(adminCredentials.email);
     }
+
+    Logger.log('🛡️  Seeding starter roles and Tenant Admin assignments...');
+    await app
+      .get(SeedService)
+      .seedAuthorization(app.get(Connection), tenant.id);
 
     Logger.log('\n✅ Production seed complete.');
     Logger.log('   Worship Harvest → 6 Regions → 37 FOBs → locations');

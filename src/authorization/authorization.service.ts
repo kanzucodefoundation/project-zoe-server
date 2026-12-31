@@ -49,7 +49,12 @@ export class AuthorizationService {
     const tenantId = this.tenantContext.requireTenant();
 
     const assignments = await this.assignmentRepo.find({
-      where: { userId: principal.id, tenantId, revokedAt: IsNull() },
+      where: {
+        userId: principal.id,
+        tenantId,
+        revokedAt: IsNull(),
+        role: { isActive: true },
+      },
       relations: ['role'],
     });
 
@@ -74,7 +79,12 @@ export class AuthorizationService {
     const tenantId = this.tenantContext.requireTenant();
 
     const assignments = await this.assignmentRepo.find({
-      where: { userId: principal.id, tenantId, revokedAt: IsNull() },
+      where: {
+        userId: principal.id,
+        tenantId,
+        revokedAt: IsNull(),
+        role: { isActive: true },
+      },
       relations: ['role'],
     });
 

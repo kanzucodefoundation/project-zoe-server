@@ -30,6 +30,9 @@ export class Role {
   @Column('simple-array')
   permissions: string[];
 
+  @Column({ default: true })
+  isActive: boolean;
+
   @CreateDateColumn()
   createdAt: Date;
 

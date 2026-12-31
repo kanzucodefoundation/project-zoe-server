@@ -4,7 +4,7 @@ import { seedUsers } from './data/users';
 import seedGroups, { seedGroupCategories } from './data/groups';
 import { GroupCategoriesService } from '../groups/services/group-categories.service';
 import { GroupsService } from '../groups/services/groups.service';
-import { Repository, Connection } from 'typeorm';
+import { Repository, Connection, IsNull } from 'typeorm';
 import EventCategory from '../events/entities/eventCategory.entity';
 import eventCategories from './data/eventCategories';
 import Roles from 'src/users/entities/roles.entity';
@@ -17,6 +17,9 @@ import { GroupRole } from 'src/groups/enums/groupRole';
 import { AppLogger } from 'src/utils/app-logger.service';
 import { TenantContext } from 'src/shared/tenant/tenant-context';
 import { Role } from 'src/authorization/entities/role.entity';
+import { RoleAssignment } from 'src/authorization/entities/role-assignment.entity';
+import Group from 'src/groups/entities/group.entity';
+import { User } from 'src/users/entities/user.entity';
 import { Tenant } from 'src/tenants/entities/tenant.entity';
 
 @Injectable()
@@ -76,7 +79,7 @@ export class SeedService {
     await this.createGroupCategories();
     await this.createEventCategories();
     await this.createGroups();
-    await this.createStarterRoles(connection, tenantId);
+    await this.seedAuthorization(connection, tenantId);
   }
 
   async createUsers() {
@@ -130,6 +133,66 @@ export class SeedService {
         await this.eventCategoryRepository.save(rec);
       }
       Logger.debug(`${eventCategories.length} EventCategories created`);
+    }
+  }
+
+  /**
+   * Creates the starter roles and makes the tenant's administrators Tenant
+   * Admins. Run after the tenant's users and groups exist.
+   */
+  async seedAuthorization(
+    connection: Connection,
+    tenantId: number,
+  ): Promise<void> {
+    await this.createStarterRoles(connection, tenantId);
+    await this.assignTenantAdmins(connection, tenantId);
+  }
+
+  /**
+   * Assigns Tenant Admin at every root group to the tenant's active legacy
+   * RoleAdmin users. Revoked assignments are left revoked.
+   */
+  private async assignTenantAdmins(
+    connection: Connection,
+    tenantId: number,
+  ): Promise<void> {
+    const assignmentRepo = connection.getRepository(RoleAssignment);
+
+    const role = await connection.getRepository(Role).findOneOrFail({
+      where: { tenantId, name: 'Tenant Admin' },
+      order: { id: 'ASC' },
+    });
+    const admins = await connection.getRepository(User).find({
+      where: {
+        tenant: { id: tenantId },
+        isActive: true,
+        userRoles: { roles: { role: roleAdmin.role, isActive: true } },
+      },
+    });
+    const rootGroups = await connection.getRepository(Group).find({
+      where: { tenant: { id: tenantId }, parentId: IsNull() },
+    });
+
+    if (admins.length === 0 || rootGroups.length === 0) {
+      Logger.warn(
+        `No Tenant Admin assigned for tenant ${tenantId}: found ${admins.length} administrators and ${rootGroups.length} root groups`,
+      );
+      return;
+    }
+
+    for (const admin of admins) {
+      for (const group of rootGroups) {
+        const key = {
+          tenantId,
+          userId: admin.id,
+          roleId: role.id,
+          groupId: group.id,
+        };
+        if (await assignmentRepo.findOne({ where: key })) continue;
+        await assignmentRepo.save(
+          assignmentRepo.create({ ...key, tenant: { id: tenantId } }),
+        );
+      }
     }
   }
 
@@ -284,6 +347,7 @@ export class SeedService {
       role.name = def.name;
       role.description = def.description;
       role.permissions = def.permissions;
+      role.isActive = true;
       await roleRepo.save(role);
       Logger.debug(`Created role '${def.name}' for tenant ${tenantId}`);
     }

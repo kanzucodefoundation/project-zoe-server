@@ -1,7 +1,9 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from '../app.module';
 import { ComprehensiveSeedService } from '../seed/comprehensive-seed.service';
+import { SeedService } from '../seed/seed.service';
 import { Logger } from '@nestjs/common';
+import { Connection } from 'typeorm';
 
 async function seedDatabase() {
   const app = await NestFactory.createApplicationContext(AppModule);
@@ -27,6 +29,10 @@ async function seedDatabase() {
     if (args.includes('--seed') || args.length === 0) {
       Logger.log('🌱 Seeding database with MirageJS-compatible data...');
       await seedService.seedAll();
+      const tenant = await seedService.ensureDefaultTenant();
+      await app
+        .get(SeedService)
+        .seedAuthorization(app.get(Connection), tenant.id);
       Logger.log('🎉 Seeding completed successfully!');
 
       Logger.log('\n📋 Available test accounts (password: password123):');

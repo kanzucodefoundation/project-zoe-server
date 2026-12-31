@@ -225,3 +225,14 @@ Fellowship Leader, Location Pastor, FOB Leader, Regional Leader,
 Location Finance Admin, FOB Finance Admin, Tenant Admin.
 Defined in `AUTHORIZATION_DESIGN.md`. Seeded via `SeedService.createStarterRoles`
 for new tenants and via migration `1796660000011` for WHM.
+
+Creating the roles grants nobody access. `SeedService.seedAuthorization` also
+assigns Tenant Admin at the tenant's root groups to active legacy `RoleAdmin`
+users; migration `1798725217918` did the same for existing tenants.
+
+### Deactivating roles
+
+`Role.isActive` is `true` on creation and changed via `PUT /api/roles/:id`.
+While a role is inactive its assignments stay in place but grant nothing, and
+it cannot be newly assigned. Any query that derives access from
+`RoleAssignment` must filter on `role: { isActive: true }`.
